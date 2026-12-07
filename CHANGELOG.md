@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.33.22](https://github.com/maxgfr/ultraeval/compare/v1.33.21...v1.33.22) (2026-12-07)
+
+
+### Bug Fixes
+
+* **engine:** update shared engines and maintenance tool ([5dfe7f5](https://github.com/maxgfr/ultraeval/commit/5dfe7f5b9c99b6d917a6f7156d78f5d1328744d3))
+
 ## [1.33.21](https://github.com/maxgfr/ultraeval/compare/v1.33.20...v1.33.21) (2026-12-04)
 
 
