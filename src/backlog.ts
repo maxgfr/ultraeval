@@ -1,12 +1,13 @@
-import { type Dirent, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
-import type { Backlog, EvalConfig, Finding, FindingsDoc, FixTask, Severity, VerifyResult } from "./types.js";
+import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
+import { join, posix, relative, sep } from "node:path";
+import type { Backlog, EvalConfig, Finding, FixTask, Severity, VerifyResult } from "./types.js";
 import { SEVERITY_DEFS } from "./types.js";
 import {
   exists,
   opportunityPriority,
   opportunityValue,
   parseEvidenceRef,
+  readFindings,
   readJson,
   readText,
   resolveTargetAbs,
@@ -44,6 +45,8 @@ interface TestConvention {
   ext?: string;
   /** The tests run on Node's own runner: no manifest is needed to run them. */
   nodeTest?: boolean;
+  /** JS tests that a bare `node --test` would not find by itself. */
+  unlisted: string[];
 }
 
 const TEST_PATH_RE = /(\.test\.|\.spec\.|_test\.|(^|\/)test_|(^|\/)tests?\/|(^|\/)__tests__\/)/;
@@ -66,7 +69,9 @@ function scanTestFiles(targetAbs: string, limit = 500): string[] {
         if (!e.name.startsWith(".") && !CONV_SKIP.has(e.name)) walk(p);
         continue;
       }
-      const rel = relative(targetAbs, p);
+      // A dangling link or a socket is not a test, whatever its name says.
+      if (!e.isFile() && !statSync(p, { throwIfNoEntry: false })?.isFile()) continue;
+      const rel = relative(targetAbs, p).split(sep).join("/");
       if (TEST_PATH_RE.test(rel)) found.push(rel);
     }
   };
@@ -76,7 +81,7 @@ function scanTestFiles(targetAbs: string, limit = 500): string[] {
 
 function detectTestConvention(targetAbs: string): TestConvention {
   const files = scanTestFiles(targetAbs);
-  if (!files.length) return { layout: null, suffix: ".test" };
+  if (!files.length) return { layout: null, suffix: ".test", unlisted: [] };
   const spec = files.filter((f) => /\.spec\./.test(f)).length;
   const test = files.filter((f) => /\.test\./.test(f)).length;
   const suffix: ".test" | ".spec" = spec > test ? ".spec" : ".test";
@@ -84,13 +89,21 @@ function detectTestConvention(targetAbs: string): TestConvention {
   const layout: TestLayout = has(/(^|\/)__tests__\//) ? "__tests__" : has(/^tests\//) ? "tests" : has(/^test\//) ? "test" : "colocated";
   const js = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f));
   const ext = js[0]?.slice(js[0].lastIndexOf("."));
-  const nodeTest = js.some((f) => /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join(targetAbs, f))));
-  return { layout, suffix, ...(ext ? { ext } : {}), ...(nodeTest ? { nodeTest } : {}) };
+  const usesNodeTest = (f: string) => {
+    try {
+      return /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join(targetAbs, f)));
+    } catch {
+      return false; // unreadable: says nothing about the convention
+    }
+  };
+  const nodeFiles = js.filter(usesNodeTest);
+  const nodeTest = nodeFiles.length > 0;
+  return { layout, suffix, unlisted: nodeFiles.filter((f) => !nodeFindsTest(f)), ...(ext ? { ext } : {}), ...(nodeTest ? { nodeTest } : {}) };
 }
 
 // `conv` is the target's test convention, detected ONCE per run (it depends only
 // on the target, not the finding) and threaded in — see buildBacklog.
-function guessTestFile(targets: string[], f: Finding, conv: TestConvention): string {
+function guessTestFile(targets: string[], f: Finding, conv: TestConvention, targetAbs: string): string {
   const src = targets.find((t) => /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rb|java|php|rs)$/.test(t));
   if (!src) return `${conv.layout === "test" ? "test" : "tests"}/${slug(f.title)}${conv.suffix}${conv.ext ?? ".ts"}`;
   const dot = src.lastIndexOf(".");
@@ -105,7 +118,8 @@ function guessTestFile(targets: string[], f: Finding, conv: TestConvention): str
     if (conv.layout === "colocated") return inDir(`test_${name}.py`);
     return `${conv.layout && conv.layout !== "__tests__" ? conv.layout : "tests"}/test_${name}.py`;
   }
-  if (ext === ".rs") return `tests/${name}.rs`; // Rust integration tests live in tests/<name>.rs
+  // Rust integration tests live in tests/<name>.rs of the crate, not of the workspace.
+  if (ext === ".rs") return posix.join(nearest(targetAbs, src, "Cargo.toml") ?? "", "tests", `${name}.rs`);
   const suffix = conv.suffix;
   if (conv.layout === "colocated") return `${stem}${suffix}${ext}`;
   if (conv.layout === "__tests__") return inDir(`__tests__/${name}${suffix}${ext}`);
@@ -125,13 +139,19 @@ function distinctTestPath(rel: string, disc: string): string {
   if (/\.(test|spec)\./.test(rel)) return rel.replace(/\.(test|spec)\./, `.${disc}.$1.`);
   // Go colocated <name>_test.go — keep the trailing _test.<ext>.
   if (/_test\.[^./]+$/.test(rel)) return rel.replace(/_test\.([^./]+)$/, `.${disc}_test.$1`);
-  // Python test_<name>.py / Rust tests/<name>.rs / generic — insert before the ext.
+  // Python test_<name>.py / Rust tests/<name>.rs: the file name is a module name,
+  // where a dot or a dash cannot be loaded.
+  if (/\.(py|rs)$/.test(rel)) return rel.replace(/\.([^./]+)$/, `_${disc.toLowerCase().replace(/-/g, "_")}.$1`);
   return rel.replace(/\.([^./]+)$/, `.${disc}.$1`);
 }
-function freshTestFile(guess: string, disc: string, targetAbs: string): string {
-  if (!exists(join(targetAbs, guess))) return guess; // the conventional guess is already new
+// `taken` holds the paths given to earlier tasks: one test file shared by two tasks
+// would let the first one's test vouch for the second.
+function freshTestFile(guess: string, disc: string, targetAbs: string, taken: Set<string>): string {
+  // lstat: a dangling symlink occupies the path, and writing it would land elsewhere.
+  const used = (rel: string) => taken.has(rel.toLowerCase()) || lstatSync(join(targetAbs, rel), { throwIfNoEntry: false }) !== undefined;
+  if (!used(guess)) return guess; // the conventional guess is already new
   let candidate = distinctTestPath(guess, disc);
-  for (let n = 2; exists(join(targetAbs, candidate)); n++) candidate = distinctTestPath(guess, `${disc}-${n}`);
+  for (let n = 2; used(candidate); n++) candidate = distinctTestPath(guess, `${disc}-${n}`);
   return candidate;
 }
 
@@ -153,11 +173,74 @@ function detectVerifyCommand(targetAbs: string, conv: TestConvention): string | 
   return null;
 }
 
+// Directory (target-relative, "" = the root) of the manifest that owns a file.
+function nearest(targetAbs: string, file: string, manifest: string): string | null {
+  for (let dir = posix.dirname(file); ; dir = posix.dirname(dir)) {
+    if (exists(join(targetAbs, dir, manifest))) return dir === "." ? "" : dir;
+    if (dir === "." || dir === "/" || dir === posix.dirname(dir)) return null;
+  }
+}
+
+// `node --test` given no path runs only the files whose name it knows.
+const nodeFindsTest = (file: string): boolean =>
+  /\.[cm]?js$/.test(file) && (/(^|\/)test\//.test(file) || /(^|\/)(test|test-[^/]+|[^/]+[._-]test)\.[cm]?js$/.test(file));
+const BARE_NODE_TEST_RE = /^node\s(?:[^&|;]*\s)?--test(?:\s+--\S+)*$/;
+
+// The bare `node --test` behind a verify command when it would skip this test file,
+// and so exit 0 whatever the test says. Also read by verify-fix, for older backlogs.
+export function nodeRunnerSkipping(targetAbs: string, command: string, testFile: string): string | null {
+  let runner = command.trim();
+  if (/^(npm|pnpm|yarn) (run )?test$/.test(runner)) {
+    try {
+      runner = readJson<{ scripts?: Record<string, string> }>(join(targetAbs, "package.json")).scripts?.test?.trim() ?? "";
+    } catch {
+      return null;
+    }
+  }
+  return BARE_NODE_TEST_RE.test(runner) && !nodeFindsTest(testFile) ? runner : null;
+}
+
+const shellQuote = (s: string): string => (/^[\w./@-]+$/.test(s) ? s : process.platform === "win32" ? `"${s}"` : `'${s.replace(/'/g, "'\\''")}'`);
+
+const PROSE_COMMAND = "run the new test (must pass) + the full suite (nothing regresses)";
+
+// The suite command plus, when it would not reach this task's test, the command that
+// does. Prose when nothing detected can run it: it fails in a shell, and a suite that
+// never saw the new test must not vouch for the task.
+function verifyCommandFor(testFile: string, suite: string | null, targetAbs: string, conv: TestConvention): string {
+  if (!suite) return PROSE_COMMAND;
+  const file = shellQuote(testFile);
+  if (testFile.endsWith(".rs")) {
+    const crate = nearest(targetAbs, testFile, "Cargo.toml");
+    if (crate === null) return PROSE_COMMAND;
+    return suite === "cargo test" && !crate ? suite : `${suite} && cargo test --manifest-path ${shellQuote(posix.join(crate, "Cargo.toml"))}`;
+  }
+  if (testFile.endsWith(".go")) {
+    const mod = nearest(targetAbs, testFile, "go.mod");
+    if (mod === null) return PROSE_COMMAND;
+    return suite === "go test ./..." && !mod ? suite : `${suite} && cd ${shellQuote(mod || ".")} && go test ./...`;
+  }
+  if (testFile.endsWith(".py")) {
+    const narrowed = ["pytest.ini", "pyproject.toml"].some(
+      (f) => exists(join(targetAbs, f)) && /\b(testpaths|python_files)\b/.test(readText(join(targetAbs, f))),
+    );
+    return suite === "pytest" && !narrowed ? suite : `${suite} && pytest ${file}`;
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(testFile)) return PROSE_COMMAND;
+  if (suite === "node --test") {
+    const extra = [...conv.unlisted.map(shellQuote), ...(nodeFindsTest(testFile) ? [] : [file])];
+    return extra.length ? `${suite} && node --test ${extra.join(" ")}` : suite;
+  }
+  if (/^(cargo|go|pytest)\b/.test(suite)) return conv.nodeTest ? `${suite} && node --test ${file}` : PROSE_COMMAND;
+  const runner = nodeRunnerSkipping(targetAbs, suite, testFile);
+  return runner ? `${suite} && ${runner} ${file}` : suite;
+}
+
 export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
   const findingsPath = join(runDir, "findings.json");
   if (!exists(findingsPath)) throw new Error("no findings.json — record findings first (see agents/findings.md), then re-run backlog");
-  const doc = readJson<FindingsDoc>(findingsPath);
+  const doc = readFindings(runDir);
   const failed = new Set<string>();
   const vpath = join(runDir, "VERIFY.json");
   if (exists(vpath)) {
@@ -183,6 +266,7 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
       return vb - va;
     });
 
+  const taken = new Set<string>();
   const tasks: FixTask[] = confirmed.map((f, i) => {
     const targets = targetsOf(f);
     const isOpp = f.kind === "opportunity";
@@ -190,7 +274,8 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
     // Never point the RED test at a file the target already ships — pick a fresh,
     // task-specific path and record that the agent is expected to AUTHOR it, so
     // verify-fix can fail closed unless a genuine failing-test-first was written.
-    const testFile = freshTestFile(guessTestFile(targets, f, conv), id, targetAbs);
+    const testFile = freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
+    taken.add(testFile.toLowerCase());
     return {
       id,
       findingId: f.id,
@@ -219,7 +304,7 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
         // Prefer the runner detected from the target's own manifest/lockfile —
         // verify-fix replays this verbatim through a shell, so a hardcoded pnpm
         // string misleads an npm/yarn/bun target. Prose is only a last resort.
-        command: verifyCommand ?? "run the new test (must pass) + the full suite (nothing regresses)",
+        command: verifyCommandFor(testFile, verifyCommand, targetAbs, conv),
       },
       dependsOn: [],
     };

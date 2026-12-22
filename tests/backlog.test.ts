@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -291,6 +291,57 @@ describe("backlog — TDD fix cards", () => {
     expect(red?.testFile).toMatch(/\.test\.js$/);
     // And the task records that the agent is expected to author it (test-first).
     expect(red?.expectedNew).toBe(true);
+  });
+
+  it("gives every task its own RED test, even when two findings cite one file", () => {
+    for (const [file, names] of [
+      ["app.js", ["tests/app.test.js", "tests/app.FIX-002.test.js"]],
+      // A Python or Rust test file name is a module name: no dot, no dash.
+      ["app.py", ["tests/test_app.py", "tests/test_app_fix_002.py"]],
+      ["app.rs", ["tests/app.rs", "tests/app_fix_002.rs"]],
+    ] as const) {
+      const run = scaffold([1, 2].map((n) => ({ ...mk(`F${n}`, "P1", "confirmed"), evidence: [{ ref: `${file}:${n}` }] })));
+      expect(buildBacklog(run).tasks.map((t) => t.red.testFile)).toEqual(names);
+    }
+  });
+
+  it("survives a dangling link among the tests, and does not hand its path to a task", () => {
+    const run = scaffoldWith({ "app.js": "x\n", "tests/b.test.js": 'require("node:test");\n' }, "app.js:1");
+    const target = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8")).targetAbs;
+    symlinkSync("nowhere", join(target, "tests", "a.test.js"));
+    symlinkSync("nowhere", join(target, "tests", "app.test.js"));
+    const task = buildBacklog(run, { tdd: true }).tasks[0];
+    expect(task?.red.testFile).toBe("tests/app.FIX-001.test.js");
+    expect(task?.verify.command).toBe("node --test");
+  });
+
+  describe("verify command — it must reach the task's own test", () => {
+    const NODE = 'const { test } = require("node:test");\n';
+    const command = (files: Record<string, string>, ref: string) => buildBacklog(scaffoldWith(files, ref)).tasks[0]?.verify.command;
+
+    it("names the test when node --test would not find it by itself", () => {
+      expect(command({ "app.js": "x\n", "tests/other.spec.js": NODE }, "app.js:1")).toBe("node --test && node --test tests/other.spec.js tests/app.spec.js");
+      const pkg = (test: string) => ({ "app.js": "x\n", "tests/other.spec.js": NODE, "package.json": JSON.stringify({ scripts: { test } }) });
+      expect(command(pkg("node --test --test-reporter=dot"), "app.js:1")).toBe("npm test && node --test --test-reporter=dot tests/app.spec.js");
+      // This script chooses its own files; nothing to add.
+      expect(command(pkg("node --test tests/*.spec.js"), "app.js:1")).toBe("npm test");
+      expect(command({ "my app.js": "x\n", "tests/other.spec.js": NODE }, "my app.js:1")).toContain("'tests/my app.spec.js'");
+    });
+
+    it("runs the crate, module or language the test belongs to, not only the root suite", () => {
+      const cargo = "[package]\n";
+      expect(command({ "Cargo.toml": cargo, "src/lib.rs": "x\n" }, "src/lib.rs:1")).toBe("cargo test");
+      const nested = { "Cargo.toml": "[workspace]\n", "crates/core/Cargo.toml": cargo, "crates/core/src/lib.rs": "x\n" };
+      expect(command(nested, "crates/core/src/lib.rs:1")).toBe("cargo test && cargo test --manifest-path crates/core/Cargo.toml");
+      expect(buildBacklog(scaffoldWith(nested, "crates/core/src/lib.rs:1")).tasks[0]?.red.testFile).toBe("crates/core/tests/lib.rs");
+      expect(command({ "go.mod": "module a\n", "sub/go.mod": "module b\n", "sub/a.go": "x\n" }, "sub/a.go:1")).toBe("go test ./... && cd sub && go test ./...");
+      const js = JSON.stringify({ scripts: { test: "vitest run" } });
+      expect(command({ "package.json": js, "tool.py": "x\n" }, "tool.py:1")).toBe("npm test && pytest tests/test_tool.py");
+      expect(command({ "pytest.ini": "[pytest]\ntestpaths = unit\n", "tool.py": "x\n" }, "tool.py:1")).toBe("pytest && pytest tests/test_tool.py");
+      expect(command({ "pytest.ini": "[pytest]\n", "tool.py": "x\n" }, "tool.py:1")).toBe("pytest");
+      // No known way to run it: words, which verify-fix cannot pass.
+      expect(command({ "package.json": js, "Tool.java": "x\n" }, "Tool.java:1")).toMatch(/^run the new test/);
+    });
   });
 
   it("labels an opportunity task and bands it by impact (high -> P1)", () => {

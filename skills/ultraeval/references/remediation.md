@@ -17,8 +17,10 @@
 ```
 
 The card is as good as the finding: a precise failure scenario becomes the failing test, a precise
-recommendation becomes the change. `verify.command` is plain text when no test runner was detected:
-replace it with a real command before `verify-fix`, which runs it in a shell.
+recommendation becomes the change. `verify.command` runs the suite, plus the new test by name when the suite would
+not reach it (another crate or language, a name `node --test` skips). It is plain text when nothing
+detected can run that test: replace it with a real command before `verify-fix`, which runs it in a
+shell.
 
 ## Fix
 
@@ -36,8 +38,9 @@ replace it with a real command before `verify-fix`, which runs it in a shell.
 | `false`: already there | either | fails: write a new test for this task |
 | missing (old backlog) | either | fails: run `backlog --tdd` again, do not add the field by hand |
 
-`verify-fix` cannot see whether the new test ever failed. Read it: a test that passes on the old code
-proves nothing.
+Each task has its own test file: one that already closed another task, or is empty, is refused.
+`verify-fix` cannot see whether the new test ever failed, nor whether a package's own `test` script
+picks it up. Read both: a test that passes on the old code, or never runs, proves nothing.
 
 A task `done` while its finding is `open` makes `check` warn. To show that the fixes moved the score,
 evaluate again and `compare --run <new> --base <old>`.

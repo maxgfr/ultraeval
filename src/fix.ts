@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { nodeRunnerSkipping } from "./backlog.js";
 import type { Backlog, EvalConfig, FixTask } from "./types.js";
 import { exists, readJson, resolveTargetAbs, writeJson, writeText } from "./util.js";
 
@@ -174,6 +176,23 @@ export function verifyFix(runDir: string, taskId: string, opts: { timeoutMs?: nu
     testFirstReason = redTestExists
       ? `RED test file ${redFile} has no recorded pre-existence state (legacy backlog) — cannot confirm it was authored first for ${taskId}; regenerate the backlog with \`ultraeval backlog\` so verify-fix can gate test-first`
       : `RED test file missing: ${redFile} — the fix was not test-first`;
+  }
+  if (testFirst) {
+    // A test that is empty, belongs to a task already closed, or that the command
+    // never runs, vouches for nothing.
+    const stat = statSync(redFile);
+    const owner = backlog.tasks.find((t) => t !== task && t.status === "done" && t.red.testFile === task.red.testFile);
+    const why =
+      !stat.isFile() || stat.size === 0
+        ? `RED test file ${redFile} is empty — write the failing test for ${taskId}`
+        : owner
+          ? `RED test file ${redFile} already vouched for ${owner.id} — ${taskId} needs its own test; regenerate the backlog with \`ultraeval backlog --tdd\``
+          : !task.verify.command?.trim()
+            ? `${taskId} has no verify command in BACKLOG.json`
+            : nodeRunnerSkipping(targetAbs, task.verify.command, task.red.testFile)
+              ? `\`${task.verify.command}\` does not run ${task.red.testFile} (node --test skips that name) — regenerate the backlog with \`ultraeval backlog --tdd\`, or append \`&& node --test ${task.red.testFile}\` to the verify command`
+              : undefined;
+    if (why) return { ok: false, taskId, exitCode: null, redTestExists, reason: why };
   }
   // Echo the exact command + cwd BEFORE spawning: BACKLOG.json's verify.command
   // is executable configuration replayed verbatim through a shell with the

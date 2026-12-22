@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildBacklog } from "../src/backlog.js";
 import { emitFixAgents, verifyFix } from "../src/fix.js";
 
 const tmps: string[] = [];
@@ -175,6 +176,42 @@ describe("verify-fix — close the red-green loop", () => {
     expect(r.reason).toMatch(/pre-?existed|already existed|test-first/i);
     const bl = JSON.parse(readFileSync(join(run, "BACKLOG.json"), "utf8"));
     expect(bl.tasks[0].status).toBeUndefined(); // never stamped done
+  });
+
+  it("fails when the verify command never runs the RED test (older backlogs)", () => {
+    const { run, target } = scaffold({ verifyCommand: "node --test", redTestFile: "tests/app.spec.js" });
+    writeFileSync(join(target, "tests", "app.spec.js"), 'throw new Error("RED");\n');
+    expect(verifyFix(run, "FIX-001").reason).toMatch(/does not run tests\/app\.spec\.js/);
+    // The same run hidden behind the package's test script.
+    const pkg = scaffold({ verifyCommand: "npm test", redTestFile: "tests/app.spec.js" });
+    writeFileSync(join(pkg.target, "tests", "app.spec.js"), 'throw new Error("RED");\n');
+    writeFileSync(join(pkg.target, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    expect(verifyFix(pkg.run, "FIX-001").ok).toBe(false);
+  });
+
+  it("the command written for a spec-named test really runs it: red fails, green passes", () => {
+    const { run, target } = scaffold({ withRedTest: false });
+    rmSync(join(target, "package.json"));
+    writeFileSync(join(target, "tests", "other.spec.js"), 'require("node:test").test("ok", () => {});\n');
+    const [task] = buildBacklog(run).tasks;
+    const red = join(target, task?.red.testFile ?? "");
+    writeFileSync(red, 'require("node:test").test("red", () => { throw new Error("RED"); });\n');
+    expect(verifyFix(run, "FIX-001").ok).toBe(false);
+    writeFileSync(red, 'require("node:test").test("green", () => {});\n');
+    expect(verifyFix(run, "FIX-001")).toMatchObject({ ok: true, exitCode: 0 });
+  });
+
+  it("one test does not vouch for two tasks, nor an empty file for any", () => {
+    const { run, target } = scaffold(); // both tasks name tests/app.test.js
+    expect(verifyFix(run, "FIX-001").ok).toBe(true);
+    expect(verifyFix(run, "FIX-002").reason).toMatch(/already vouched for FIX-001/);
+    writeFileSync(join(target, "tests", "app.test.js"), "");
+    expect(verifyFix(run, "FIX-001").reason).toMatch(/is empty/);
+  });
+
+  it("an empty verify command is not a passing one", () => {
+    const { run } = scaffold({ verifyCommand: " " });
+    expect(verifyFix(run, "FIX-001").reason).toMatch(/no verify command/);
   });
 
   it("throws on an unknown task id", () => {

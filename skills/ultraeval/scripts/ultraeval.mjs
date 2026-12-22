@@ -40,6 +40,12 @@ function readJson(p) {
     throw new Error(`${basename(p)} is not valid JSON: ${p}`);
   }
 }
+function readFindings(runDir) {
+  const doc = readJson(join(runDir, "findings.json"));
+  if (!Array.isArray(doc?.findings) || doc.findings.some((f) => !f || typeof f !== "object"))
+    throw new Error(`findings.json has no "findings" array of objects \u2014 run \`check --run ${runDir}\` and repair it first`);
+  return doc;
+}
 function writeJson(p, data) {
   writeText(p, `${JSON.stringify(data, null, 2)}
 `);
@@ -908,9 +914,9 @@ function bracketClass(pattern, start2) {
         member("[");
         continue;
       }
-      const posix9 = POSIX_CLASSES[pattern.slice(j + 2, close)];
-      if (posix9 === void 0) impossible = true;
-      else body2 += posix9;
+      const posix92 = POSIX_CLASSES[pattern.slice(j + 2, close)];
+      if (posix92 === void 0) impossible = true;
+      else body2 += posix92;
       prev = void 0;
       j = close + 1;
     } else if (ch === "-" && prev !== void 0 && j + 1 < pattern.length && pattern[j + 1] !== "]") {
@@ -1223,14 +1229,14 @@ function enclosingRules(rootReal) {
   }
   if (!gitDir) return [];
   const top = above[above.length - 1];
-  const posix9 = (p) => p.split(sep).join("/");
-  const fromTop = posix9(relative2(top, rootReal)) + "/";
-  const fromRoot = (abs) => posix9(relative2(rootReal, abs));
+  const posix92 = (p) => p.split(sep).join("/");
+  const fromTop = posix92(relative2(top, rootReal)) + "/";
+  const fromRoot = (abs) => posix92(relative2(rootReal, abs));
   const rules = parseGitignore(readInfoExclude(gitDir), "", fromRoot(join2(gitDir, "info", "exclude")));
   for (const dir of above.reverse()) {
     const file = join2(dir, ".gitignore");
     if (!existsSync2(file)) continue;
-    rules.push(...parseGitignore(readText2(file), posix9(relative2(top, dir)), fromRoot(file)));
+    rules.push(...parseGitignore(readText2(file), posix92(relative2(top, dir)), fromRoot(file)));
   }
   return rules.map((r) => ({
     ...r,
@@ -15165,13 +15171,13 @@ function overridePairs(scan2, relations) {
     supers.set(k, list);
   }
   for (const list of supers.values()) list.sort(byStr);
-  const nearest = (key2, name2, seen, out3) => {
+  const nearest2 = (key2, name2, seen, out3) => {
     for (const sup of supers.get(key2) ?? []) {
       if (seen.has(sup)) continue;
       seen.add(sup);
       const decl = members.get(sup)?.get(name2);
       if (decl) out3.push(decl);
-      else nearest(sup, name2, seen, out3);
+      else nearest2(sup, name2, seen, out3);
     }
   };
   const out2 = [];
@@ -15180,7 +15186,7 @@ function overridePairs(scan2, relations) {
     if (!own) continue;
     for (const name2 of [...own.keys()].sort(byStr)) {
       const found = [];
-      nearest(key2, name2, /* @__PURE__ */ new Set([key2]), found);
+      nearest2(key2, name2, /* @__PURE__ */ new Set([key2]), found);
       for (const sup of found) out2.push({ sub: own.get(name2), sup });
     }
   }
@@ -29893,8 +29899,8 @@ ${a.tests.untested.map((u) => `- \`${u}\``).join("\n")}
 }
 
 // src/backlog.ts
-import { readdirSync as readdirSync4 } from "fs";
-import { join as join32, relative as relative11 } from "path";
+import { lstatSync as lstatSync5, readdirSync as readdirSync4, statSync as statSync14 } from "fs";
+import { join as join32, posix as posix9, relative as relative11, sep as sep9 } from "path";
 
 // src/types.ts
 var VERSION = "1.33.28";
@@ -29972,7 +29978,8 @@ function scanTestFiles(targetAbs, limit = 500) {
         if (!e.name.startsWith(".") && !CONV_SKIP.has(e.name)) walk2(p);
         continue;
       }
-      const rel2 = relative11(targetAbs, p);
+      if (!e.isFile() && !statSync14(p, { throwIfNoEntry: false })?.isFile()) continue;
+      const rel2 = relative11(targetAbs, p).split(sep9).join("/");
       if (TEST_PATH_RE.test(rel2)) found.push(rel2);
     }
   };
@@ -29981,7 +29988,7 @@ function scanTestFiles(targetAbs, limit = 500) {
 }
 function detectTestConvention(targetAbs) {
   const files = scanTestFiles(targetAbs);
-  if (!files.length) return { layout: null, suffix: ".test" };
+  if (!files.length) return { layout: null, suffix: ".test", unlisted: [] };
   const spec = files.filter((f) => /\.spec\./.test(f)).length;
   const test = files.filter((f) => /\.test\./.test(f)).length;
   const suffix = spec > test ? ".spec" : ".test";
@@ -29989,10 +29996,18 @@ function detectTestConvention(targetAbs) {
   const layout = has(/(^|\/)__tests__\//) ? "__tests__" : has(/^tests\//) ? "tests" : has(/^test\//) ? "test" : "colocated";
   const js = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f));
   const ext = js[0]?.slice(js[0].lastIndexOf("."));
-  const nodeTest = js.some((f) => /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join32(targetAbs, f))));
-  return { layout, suffix, ...ext ? { ext } : {}, ...nodeTest ? { nodeTest } : {} };
+  const usesNodeTest = (f) => {
+    try {
+      return /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join32(targetAbs, f)));
+    } catch {
+      return false;
+    }
+  };
+  const nodeFiles = js.filter(usesNodeTest);
+  const nodeTest = nodeFiles.length > 0;
+  return { layout, suffix, unlisted: nodeFiles.filter((f) => !nodeFindsTest(f)), ...ext ? { ext } : {}, ...nodeTest ? { nodeTest } : {} };
 }
-function guessTestFile(targets, f, conv) {
+function guessTestFile(targets, f, conv, targetAbs) {
   const src = targets.find((t) => /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rb|java|php|rs)$/.test(t));
   if (!src) return `${conv.layout === "test" ? "test" : "tests"}/${slug(f.title)}${conv.suffix}${conv.ext ?? ".ts"}`;
   const dot = src.lastIndexOf(".");
@@ -30006,7 +30021,7 @@ function guessTestFile(targets, f, conv) {
     if (conv.layout === "colocated") return inDir(`test_${name2}.py`);
     return `${conv.layout && conv.layout !== "__tests__" ? conv.layout : "tests"}/test_${name2}.py`;
   }
-  if (ext === ".rs") return `tests/${name2}.rs`;
+  if (ext === ".rs") return posix9.join(nearest(targetAbs, src, "Cargo.toml") ?? "", "tests", `${name2}.rs`);
   const suffix = conv.suffix;
   if (conv.layout === "colocated") return `${stem2}${suffix}${ext}`;
   if (conv.layout === "__tests__") return inDir(`__tests__/${name2}${suffix}${ext}`);
@@ -30016,12 +30031,14 @@ function guessTestFile(targets, f, conv) {
 function distinctTestPath(rel2, disc) {
   if (/\.(test|spec)\./.test(rel2)) return rel2.replace(/\.(test|spec)\./, `.${disc}.$1.`);
   if (/_test\.[^./]+$/.test(rel2)) return rel2.replace(/_test\.([^./]+)$/, `.${disc}_test.$1`);
+  if (/\.(py|rs)$/.test(rel2)) return rel2.replace(/\.([^./]+)$/, `_${disc.toLowerCase().replace(/-/g, "_")}.$1`);
   return rel2.replace(/\.([^./]+)$/, `.${disc}.$1`);
 }
-function freshTestFile(guess, disc, targetAbs) {
-  if (!exists(join32(targetAbs, guess))) return guess;
+function freshTestFile(guess, disc, targetAbs, taken) {
+  const used = (rel2) => taken.has(rel2.toLowerCase()) || lstatSync5(join32(targetAbs, rel2), { throwIfNoEntry: false }) !== void 0;
+  if (!used(guess)) return guess;
   let candidate = distinctTestPath(guess, disc);
-  for (let n = 2; exists(join32(targetAbs, candidate)); n++) candidate = distinctTestPath(guess, `${disc}-${n}`);
+  for (let n = 2; used(candidate); n++) candidate = distinctTestPath(guess, `${disc}-${n}`);
   return candidate;
 }
 function detectVerifyCommand(targetAbs, conv) {
@@ -30039,11 +30056,60 @@ function detectVerifyCommand(targetAbs, conv) {
   if (conv.nodeTest) return "node --test";
   return null;
 }
+function nearest(targetAbs, file, manifest) {
+  for (let dir = posix9.dirname(file); ; dir = posix9.dirname(dir)) {
+    if (exists(join32(targetAbs, dir, manifest))) return dir === "." ? "" : dir;
+    if (dir === "." || dir === "/" || dir === posix9.dirname(dir)) return null;
+  }
+}
+var nodeFindsTest = (file) => /\.[cm]?js$/.test(file) && (/(^|\/)test\//.test(file) || /(^|\/)(test|test-[^/]+|[^/]+[._-]test)\.[cm]?js$/.test(file));
+var BARE_NODE_TEST_RE = /^node\s(?:[^&|;]*\s)?--test(?:\s+--\S+)*$/;
+function nodeRunnerSkipping(targetAbs, command, testFile) {
+  let runner = command.trim();
+  if (/^(npm|pnpm|yarn) (run )?test$/.test(runner)) {
+    try {
+      runner = readJson(join32(targetAbs, "package.json")).scripts?.test?.trim() ?? "";
+    } catch {
+      return null;
+    }
+  }
+  return BARE_NODE_TEST_RE.test(runner) && !nodeFindsTest(testFile) ? runner : null;
+}
+var shellQuote2 = (s) => /^[\w./@-]+$/.test(s) ? s : process.platform === "win32" ? `"${s}"` : `'${s.replace(/'/g, "'\\''")}'`;
+var PROSE_COMMAND = "run the new test (must pass) + the full suite (nothing regresses)";
+function verifyCommandFor(testFile, suite, targetAbs, conv) {
+  if (!suite) return PROSE_COMMAND;
+  const file = shellQuote2(testFile);
+  if (testFile.endsWith(".rs")) {
+    const crate = nearest(targetAbs, testFile, "Cargo.toml");
+    if (crate === null) return PROSE_COMMAND;
+    return suite === "cargo test" && !crate ? suite : `${suite} && cargo test --manifest-path ${shellQuote2(posix9.join(crate, "Cargo.toml"))}`;
+  }
+  if (testFile.endsWith(".go")) {
+    const mod = nearest(targetAbs, testFile, "go.mod");
+    if (mod === null) return PROSE_COMMAND;
+    return suite === "go test ./..." && !mod ? suite : `${suite} && cd ${shellQuote2(mod || ".")} && go test ./...`;
+  }
+  if (testFile.endsWith(".py")) {
+    const narrowed = ["pytest.ini", "pyproject.toml"].some(
+      (f) => exists(join32(targetAbs, f)) && /\b(testpaths|python_files)\b/.test(readText(join32(targetAbs, f)))
+    );
+    return suite === "pytest" && !narrowed ? suite : `${suite} && pytest ${file}`;
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(testFile)) return PROSE_COMMAND;
+  if (suite === "node --test") {
+    const extra = [...conv.unlisted.map(shellQuote2), ...nodeFindsTest(testFile) ? [] : [file]];
+    return extra.length ? `${suite} && node --test ${extra.join(" ")}` : suite;
+  }
+  if (/^(cargo|go|pytest)\b/.test(suite)) return conv.nodeTest ? `${suite} && node --test ${file}` : PROSE_COMMAND;
+  const runner = nodeRunnerSkipping(targetAbs, suite, testFile);
+  return runner ? `${suite} && ${runner} ${file}` : suite;
+}
 function buildBacklog(runDir, opts = {}) {
   const cfg = readJson(join32(runDir, "eval.config.json"));
   const findingsPath = join32(runDir, "findings.json");
   if (!exists(findingsPath)) throw new Error("no findings.json \u2014 record findings first (see agents/findings.md), then re-run backlog");
-  const doc = readJson(findingsPath);
+  const doc = readFindings(runDir);
   const failed2 = /* @__PURE__ */ new Set();
   const vpath = join32(runDir, "VERIFY.json");
   if (exists(vpath)) {
@@ -30062,11 +30128,13 @@ function buildBacklog(runDir, opts = {}) {
     const vb = b.kind === "opportunity" ? opportunityValue(b.impact, b.effort) : 0;
     return vb - va;
   });
+  const taken = /* @__PURE__ */ new Set();
   const tasks = confirmed.map((f, i2) => {
     const targets = targetsOf(f);
     const isOpp = f.kind === "opportunity";
     const id = `FIX-${String(i2 + 1).padStart(3, "0")}`;
-    const testFile = freshTestFile(guessTestFile(targets, f, conv), id, targetAbs);
+    const testFile = freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
+    taken.add(testFile.toLowerCase());
     return {
       id,
       findingId: f.id,
@@ -30087,7 +30155,7 @@ function buildBacklog(runDir, opts = {}) {
         // Prefer the runner detected from the target's own manifest/lockfile —
         // verify-fix replays this verbatim through a shell, so a hardcoded pnpm
         // string misleads an npm/yarn/bun target. Prose is only a last resort.
-        command: verifyCommand ?? "run the new test (must pass) + the full suite (nothing regresses)"
+        command: verifyCommandFor(testFile, verifyCommand, targetAbs, conv)
       },
       dependsOn: []
     };
@@ -30329,7 +30397,7 @@ import { isAbsolute as isAbsolute11, join as join35, resolve as resolve13 } from
 // src/gitignore.ts
 import { execFileSync } from "child_process";
 import { existsSync as existsSync14, realpathSync as realpathSync8 } from "fs";
-import { join as join34, relative as relative12, sep as sep9 } from "path";
+import { join as join34, relative as relative12, sep as sep10 } from "path";
 function gitRootOf(dir) {
   try {
     const out2 = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -30342,7 +30410,7 @@ var HEADER2 = "# ultraeval runs";
 function ensureGitignored(runDirAbs) {
   const root = gitRootOf(runDirAbs);
   if (!root) return { action: "skipped", reason: "run dir is not inside a git repo" };
-  const rel2 = relative12(realpathSync8(root), realpathSync8(runDirAbs)).split(sep9).join("/");
+  const rel2 = relative12(realpathSync8(root), realpathSync8(runDirAbs)).split(sep10).join("/");
   if (!rel2 || rel2.startsWith("..")) return { action: "skipped", reason: "run dir is the repo root" };
   const segments = rel2.split("/");
   const container = segments.indexOf(".ultraeval");
@@ -31332,18 +31400,18 @@ function runCompare(baseDir, newDir, outDir) {
 
 // src/benchmark.ts
 import { createHash as createHash5, randomInt, randomUUID } from "crypto";
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync23, realpathSync as realpathSync9, statSync as statSync14, writeFileSync as writeFileSync7 } from "fs";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync23, realpathSync as realpathSync9, statSync as statSync15, writeFileSync as writeFileSync7 } from "fs";
 import { dirname as dirname9, isAbsolute as isAbsolute13, join as join39, relative as relative13, resolve as resolve15 } from "path";
 var MAX_BYTES = 2 * 1024 * 1024;
 var MAX_INPUT_BYTES = 16 * 1024 * 1024;
 var digest = (value) => createHash5("sha256").update(value).digest("hex");
 function inputDigest(path) {
-  const stat = statSync14(path);
+  const stat = statSync15(path);
   if (!stat.isFile() || stat.size > MAX_INPUT_BYTES) throw new Error(`Expected a regular input file <= ${MAX_INPUT_BYTES} bytes: ${path}`);
   return digest(readFileSync23(path));
 }
 function read(path) {
-  const stat = statSync14(path);
+  const stat = statSync15(path);
   if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error(`Expected a regular file <= ${MAX_BYTES} bytes: ${path}`);
   const raw = readFileSync23(path);
   const text2 = raw.toString("utf8");
@@ -31642,7 +31710,7 @@ function judgeBenchmark(run2, judgmentsPath) {
 }
 
 // src/sarif.ts
-import { join as join40, relative as relative14, sep as sep10 } from "path";
+import { join as join40, relative as relative14, sep as sep11 } from "path";
 var LEVEL = { P0: "error", P1: "warning", P2: "note" };
 function buildSarif(cfg, doc, runDir) {
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
@@ -31653,7 +31721,7 @@ function buildSarif(cfg, doc, runDir) {
     const locations = (f.evidence ?? []).map((e) => resolveEvidence(e.ref, { targetAbs, runDir, lineCache })).filter((r) => r.resolved && r.kind === "file" && r.absPath).map((r) => ({
       physicalLocation: {
         artifactLocation: {
-          uri: relative14(targetAbs, r.absPath).split(sep10).join("/")
+          uri: relative14(targetAbs, r.absPath).split(sep11).join("/")
         },
         ...r.lineStart ? { region: { startLine: r.lineStart, ...r.lineEnd && r.lineEnd !== r.lineStart ? { endLine: r.lineEnd } : {} } } : {}
       }
@@ -32264,6 +32332,7 @@ function planRun(runDir, engineAbs, opts = {}) {
 
 // src/fix.ts
 import { spawnSync as spawnSync3 } from "child_process";
+import { statSync as statSync16 } from "fs";
 import { isAbsolute as isAbsolute14, join as join45, resolve as resolve16 } from "path";
 function loadBacklog(runDir) {
   const blPath = join45(runDir, "BACKLOG.json");
@@ -32393,6 +32462,12 @@ function verifyFix(runDir, taskId, opts = {}) {
   } else {
     testFirst = false;
     testFirstReason = redTestExists ? `RED test file ${redFile} has no recorded pre-existence state (legacy backlog) \u2014 cannot confirm it was authored first for ${taskId}; regenerate the backlog with \`ultraeval backlog\` so verify-fix can gate test-first` : `RED test file missing: ${redFile} \u2014 the fix was not test-first`;
+  }
+  if (testFirst) {
+    const stat = statSync16(redFile);
+    const owner = backlog.tasks.find((t) => t !== task && t.status === "done" && t.red.testFile === task.red.testFile);
+    const why = !stat.isFile() || stat.size === 0 ? `RED test file ${redFile} is empty \u2014 write the failing test for ${taskId}` : owner ? `RED test file ${redFile} already vouched for ${owner.id} \u2014 ${taskId} needs its own test; regenerate the backlog with \`ultraeval backlog --tdd\`` : !task.verify.command?.trim() ? `${taskId} has no verify command in BACKLOG.json` : nodeRunnerSkipping(targetAbs, task.verify.command, task.red.testFile) ? `\`${task.verify.command}\` does not run ${task.red.testFile} (node --test skips that name) \u2014 regenerate the backlog with \`ultraeval backlog --tdd\`, or append \`&& node --test ${task.red.testFile}\` to the verify command` : void 0;
+    if (why) return { ok: false, taskId, exitCode: null, redTestExists, reason: why };
   }
   console.error(`verify-fix ${taskId}: replaying \`${task.verify.command}\` in ${targetAbs}`);
   const proc = spawnSync3(task.verify.command, { shell: true, cwd: targetAbs, encoding: "utf8", timeout: opts.timeoutMs ?? 6e5 });
@@ -32731,7 +32806,7 @@ function computeScore(cfg, judges, doc, opts = {}) {
     ...judgesIndependent !== void 0 ? { judgesIndependent } : {}
   };
 }
-function readFindings(runDir) {
+function readFindings2(runDir) {
   const p = join48(runDir, "findings.json");
   if (!exists(p)) throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
   const doc = readJson(p);
@@ -32747,7 +32822,7 @@ function scoreRun(runDir) {
   const cfg = readJson(join48(runDir, "eval.config.json"));
   const judges = readJudges(runDir);
   if (!judges.length) throw new Error("no judge verdicts in judges.jsonl \u2014 the Judge phase has not run; dispatch judges (agents/judge.md) first");
-  const doc = readFindings(runDir);
+  const doc = readFindings2(runDir);
   const budget = join48(runDir, "runs", "budget.md");
   const sc = computeScore(cfg, judges, doc, { panelCutRecorded: exists(budget) && /judge/i.test(readText(budget)) });
   if (cfg.provenance) sc.provenance = cfg.provenance;
@@ -33018,8 +33093,8 @@ function str2(v) {
 import { createInterface } from "readline";
 
 // src/mcp/handlers.ts
-import { existsSync as existsSync15, readFileSync as readFileSync24, realpathSync as realpathSync10, statSync as statSync15 } from "fs";
-import { isAbsolute as isAbsolute15, join as join50, resolve as resolve17, sep as sep11 } from "path";
+import { existsSync as existsSync15, readFileSync as readFileSync24, realpathSync as realpathSync10, statSync as statSync17 } from "fs";
+import { isAbsolute as isAbsolute15, join as join50, resolve as resolve17, sep as sep12 } from "path";
 
 // src/run-lock.ts
 var chains = /* @__PURE__ */ new Map();
@@ -33267,10 +33342,10 @@ function handleRead(args2, run2) {
       return resolve17(d);
     }
   });
-  if (!roots.some((root) => real === root || real.startsWith(root + sep11))) {
+  if (!roots.some((root) => real === root || real.startsWith(root + sep12))) {
     throw new ToolError(`path is outside the run and its target: ${raw}. Use your own file tool for anything else.`);
   }
-  const st = statSync15(real);
+  const st = statSync17(real);
   if (!st.isFile()) throw new ToolError(`not a file: ${raw}`);
   if (st.size > MAX_READ_BYTES) throw new ToolError(`file is too large to read (${st.size} bytes): ${raw}`);
   const lines = readFileSync24(real, "utf8").split("\n");
@@ -33712,8 +33787,8 @@ function str4(v) {
 var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
-import { existsSync as existsSync16, readdirSync as readdirSync7, readFileSync as readFileSync25, realpathSync as realpathSync11, statSync as statSync16 } from "fs";
-import { basename as basename7, dirname as dirname12, join as join51, resolve as resolve18, sep as sep12 } from "path";
+import { existsSync as existsSync16, readdirSync as readdirSync7, readFileSync as readFileSync25, realpathSync as realpathSync11, statSync as statSync18 } from "fs";
+import { basename as basename7, dirname as dirname12, join as join51, resolve as resolve18, sep as sep13 } from "path";
 import { fileURLToPath as fileURLToPath3 } from "url";
 var SKILL_NAME = "ultraeval";
 var URI_SCHEME = "skill://";
@@ -33750,18 +33825,18 @@ function readResource(uri, moduleDir) {
   } catch {
     throw new ResourceError(`no such resource: ${uri}`);
   }
-  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep12)) {
+  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep13)) {
     throw new ResourceError(`resource path escapes the skill root: ${uri}`);
   }
-  if (!statSync16(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
+  if (!statSync18(targetReal).isFile()) throw new ResourceError(`not a file: ${uri}`);
   return { uri, mimeType: "text/markdown", text: readFileSync25(targetReal, "utf8") };
 }
 var ResourceError = class extends Error {
 };
 function describe(root, rel2, fallbackTitle) {
   const decl = {
-    uri: `${URI_SCHEME}${rel2.split(sep12).join("/")}`,
-    name: rel2.split(sep12).join("/"),
+    uri: `${URI_SCHEME}${rel2.split(sep13).join("/")}`,
+    name: rel2.split(sep13).join("/"),
     title: fallbackTitle,
     mimeType: "text/markdown"
   };

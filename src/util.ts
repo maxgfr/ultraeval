@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Effort, Impact, Provenance } from "./types.js";
+import type { Effort, FindingsDoc, Impact, Provenance } from "./types.js";
 
 // ---- fs helpers ----------------------------------------------------------
 export function exists(p: string): boolean {
@@ -44,6 +44,15 @@ export function readJson<T = unknown>(p: string): T {
   } catch {
     throw new Error(`${basename(p)} is not valid JSON: ${p}`);
   }
+}
+
+// The findings record, or an error. Valid JSON of another shape is what a crashed
+// stage leaves behind: read as "no findings", it would empty a gate or a backlog.
+export function readFindings(runDir: string): FindingsDoc {
+  const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
+  if (!Array.isArray(doc?.findings) || doc.findings.some((f) => !f || typeof f !== "object"))
+    throw new Error(`findings.json has no "findings" array of objects — run \`check --run ${runDir}\` and repair it first`);
+  return doc;
 }
 
 export function writeJson(p: string, data: unknown): void {
