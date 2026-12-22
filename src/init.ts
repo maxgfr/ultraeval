@@ -116,6 +116,11 @@ export function initRun(opts: InitOpts): { cfg: EvalConfig; runDir: string; giti
     ...(opts.bar !== undefined && Number.isFinite(opts.bar) ? { meetsBar: opts.bar } : {}),
   };
   const runDir = resolve(process.cwd(), opts.out);
+  // Findings and verdicts were made for the target, rubric and judge panel of the
+  // config next to them: a new config would silently attach them to another run.
+  const held = ["findings.json", "VERIFY.json", "judges.jsonl", "scorecard.json"].filter((f) => exists(join(runDir, f)));
+  if (held.length)
+    throw new Error(`${runDir} already holds an evaluation (${held.join(", ")}) — give a new --out, or remove it first with \`clean --run ${opts.out} --all\``);
   ensureDir(join(runDir, "runs"));
   ensureDir(join(runDir, "research"));
   writeJson(join(runDir, "eval.config.json"), cfg);

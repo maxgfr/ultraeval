@@ -206,9 +206,13 @@ Two things worth knowing:
 
 A stage that crashed must not read as a good result. `score` refuses a run without a readable
 `findings.json`, and keeps the verdict at false when a planned judge left no line (unless
-`runs/budget.md` records the cut). `verify --apply` answers `INCOMPLETE` (exit 1) while a finding has
-no verdict. `compare --gate` fails when a run has no findings or no scorecard. A value flag given
-without its value exits 2 before anything runs.
+`runs/budget.md` records the cut: `judges: 3 lenses -> 2` excuses one). `verify --apply` answers
+`INCOMPLETE` (exit 1) while a cited pair has no verdict. `compare --gate` fails when a run has no
+findings or no scorecard, or when a known finding got a worse severity. A value flag given without its
+value, or with an empty one, exits 2 before anything runs.
+
+Nothing replaces an evaluation by accident either: `init` and `rejudge` refuse an `--out` that already
+holds one, and `verify` moves a worklist you had filled to `VERIFY.todo.saved-<n>.json`.
 
 ## Why the gate matters
 

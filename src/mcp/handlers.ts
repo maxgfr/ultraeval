@@ -9,7 +9,7 @@ import { verifyFix } from "../fix.js";
 import { initRun } from "../init.js";
 import { render } from "../render.js";
 import { writeSarif } from "../sarif.js";
-import { scoreRun } from "../score.js";
+import { defaultLedgerPath, readHistory, scoreRun } from "../score.js";
 import { statusRun } from "../status.js";
 import { runVerify } from "../verify.js";
 import { withRunLock } from "../run-lock.js";
@@ -288,20 +288,12 @@ function handleCompare(args: Record<string, unknown>, run: string): unknown {
 
 function handleHistory(run: string): unknown {
   const target = targetOf(run);
-  const file = join(run, "..", "evals", "history.jsonl");
-  if (!existsSync(file)) return { run, target, entries: [], note: "No history recorded yet — it accrues one line per scored run." };
-  const entries = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l.trim())
-    .map((l) => {
-      try {
-        return JSON.parse(l);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-  return { run, target, entries };
+  // The ledger `score --history` writes, read the way `history --run` reads it.
+  const file = defaultLedgerPath(run);
+  if (!existsSync(file)) return { run, target, entries: [], note: `No history recorded yet at ${file} — \`score --history\` adds one line per scored run.` };
+  const corrupt: number[] = [];
+  const entries = readHistory(file, corrupt);
+  return { run, target, entries, ...(corrupt.length ? { unreadable_lines: corrupt } : {}) };
 }
 
 function handleVerifyFix(args: Record<string, unknown>, run: string): unknown {

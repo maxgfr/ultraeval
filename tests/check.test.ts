@@ -302,6 +302,15 @@ describe("check — grounding gate", () => {
     expect(checkRun(root).ok).toBe(false);
   });
 
+  it("--strict-scope fails when nobody can tell what changed", () => {
+    const run = scaffold([genuine]); // the target is not a git repository
+    const cfgPath = join(run, "eval.config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, provenance: { sinceRef: "origin/main" } }));
+    expect(checkRun(run).ok).toBe(true);
+    expect(checkRun(run, { strictScope: true }).errors.join(" ")).toMatch(/could not resolve origin\/main/);
+  });
+
   it("fails --require-verify when some findings are still unadjudicated (partial-adjudication bypass)", () => {
     const run = scaffold([genuine, { ...genuine, id: "F2", evidence: [{ ref: "app.js:2" }] }], {
       "VERIFY.json": JSON.stringify({

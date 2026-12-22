@@ -55,13 +55,13 @@ Exit 2: no `eval.config.json`, or it or `findings.json` is not valid JSON. Exit 
   `run:` logs: a log you wrote is not its own proof.
 - `RESULTS.md` or `SUMMARY.md` cites an unknown `[F#]`; in `RESULTS.md` fewer than 60% of the claims
   carry a citation (`--coverage-min 0..1`; `--strict` is 100% and overrides it).
-- `BACKLOG.json` points at a missing or dismissed finding.
+- `BACKLOG.json` has no `tasks`, or points at a missing or dismissed finding.
 - Scope: `init --scope` was given and every target citation of a finding is outside it, unless it is
   tagged `scope-exempt` and its statement says why it breaks in-scope behavior. With `--strict-scope`,
-  also a finding citing only files unchanged since `--since`.
+  also a finding citing only files unchanged since `--since`, or a ref git cannot resolve.
 - `--semantic`: a live finding that verification refuted or did not support.
-- `--require-verify`: a live finding or a cited pair with no verdict, a trap graded `supported` or
-  `partial`, or a one-shot run (no verify phase: upgrade with `plan`).
+- `--require-verify`: a live finding or a cited pair with no verdict, or refuted; a trap graded
+  `supported` or `partial`, or not graded; or a one-shot run (no verify phase: upgrade with `plan`).
 
 Warnings do not fail, and are worth repeating to the user: no live finding at all, findings still
 `open`, `runs/budget.md` not mentioned in `SUMMARY.md`, pairs beyond the cap, dimensions changed since
@@ -75,7 +75,8 @@ you are looking for a line to carry the sentence, delete the finding.
 ## `verify --run <RUN>`
 
 Writes `VERIFY.todo.json` and `VERIFY.md`: one pair per finding and citation, with the cited lines in
-`digest`. It always exits 0, and it overwrites a worklist already filled: save verdicts elsewhere.
+`digest`. It always exits 0. A worklist that already carries verdicts is not overwritten: it is moved
+to `VERIFY.todo.saved-<n>.json`, and the command prints where.
 
 - `--max-verify` caps at 60 pairs, most severe first. It prints how many are left out; `check` does
   not require them. Raise it, or report them as unverified.
@@ -93,7 +94,10 @@ win per claim+evidence pair.
 
 - `FAIL`, exit 1: a pair `refuted`, a finding with nothing `supported` or `partial`, or a trap
   accepted.
-- `INCOMPLETE`, exit 1: a live finding has no verdict. Unknown words are listed and ignored.
+- `INCOMPLETE`, exit 1: a live finding, one of its cited pairs, or a trap has no verdict. Unknown
+  words are listed and ignored. A row without `evidenceRef` counts only for a finding that cites one
+  place.
 
 `check` works out the result again from the raw verdicts and today's findings, so editing
-`VERIFY.json` or `findings.json` afterwards cannot hide a refusal.
+`VERIFY.json` or `findings.json` afterwards cannot hide a refusal. A finding whose `statement` changed
+after `--apply` has to be graded again.

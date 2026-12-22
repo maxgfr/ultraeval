@@ -41,8 +41,8 @@ without scraping the human report; the exit code is unchanged (`0` pass / `1` fa
 `verify` adds the semantic layer: a skeptic judges whether each cited location actually *supports* the
 claim (`supported`/`partial`/`refuted`/`unsupported`); `check --semantic --require-verify` folds those
 verdicts in and is the exit gate. Verdicts reduce conservatively — a finding fails if any evidence is
-refuted or all of it is unsupported, and `verify --apply` answers `INCOMPLETE` (exit 1) while a finding has
-no verdict at all.
+refuted or all of it is unsupported, and `verify --apply` answers `INCOMPLETE` (exit 1) while one
+of a finding's cited pairs has no verdict.
 
 `verify --honeypots N` guards the guard: it plants N deterministic trap pairs (one finding's claim glued
 to another finding's evidence, seeded on the run's `dimensionsHash`) into the worklist; ground truth stays
@@ -56,7 +56,7 @@ re-verifies. Trap verdicts never touch the findings ledger.
 vote) and the config dimensions to a weighted `scorecard.json`. The overall is the weight-normalized mean
 of the per-dimension averages, scaled to 0–100. `meetsExpectations` is `false` if any live P0 finding
 stands, any judge votes no, the judge panel has zero passed calibrations, a planned judge left no line (`judgesExpected`, unless
-`runs/budget.md` records the cut), or the overall is below the bar
+`runs/budget.md` records the cut, for the number of judges it names), or the overall is below the bar
 (`MEETS_BAR`, default 80). `render` shows the verdict banner + dimension table.
 
 Three trust signals ride along: **judge calibration** (each judge first scores the golden fixture

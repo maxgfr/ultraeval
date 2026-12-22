@@ -93,7 +93,11 @@ export interface Dimension {
 // (unless runs/budget.md records the cut); score refuses a run whose
 // findings.json is missing or unreadable; an ungraded finding makes
 // verify --apply INCOMPLETE (exit 1); compare --gate fails on an unmeasured run.
-export const PROTOCOL_VERSION = "4";
+// v5: a recorded judge cut excuses only the number of judges it names; a verdict
+// row without evidenceRef, or on a claim edited since, no longer stands for every
+// cited pair; an ungraded pair or trap makes verify --apply INCOMPLETE;
+// compare --gate fails on any worse severity and on a verdict that turned false.
+export const PROTOCOL_VERSION = "5";
 // rubric v2: business/domain ("métier") starter set — business-correctness /
 // domain-model / invariants / edge-cases-metier / rule-traceability.
 export const RUBRIC_VERSION = "2";
@@ -209,12 +213,15 @@ export interface VerifyTodo {
   planted?: number;
   // Pairs left out by --max-verify: nobody grades them, so the caller must say so.
   beyondCap?: number;
+  // Where a worklist that already carried verdicts was moved before this one was written.
+  saved?: string;
 }
 export interface VerdictItem {
   claimId: string;
   evidenceRef?: string;
   verdict: Verdict;
   note?: string;
+  gradedClaim?: string; // the finding's statement at --apply time: editing it afterwards voids the verdict
 }
 export interface VerdictsFile {
   pairs?: VerdictItem[];
@@ -229,11 +236,13 @@ export interface VerifyResult {
   failures: string[]; // finding ids whose evidence does not hold up
   unadjudicated: string[]; // finding ids with pairs still lacking a verdict
   verdicts: VerdictItem[];
+  ungraded?: { claimId: string; evidenceRef: string }[]; // the pairs behind `unadjudicated`
   ignored?: { claimId: string; evidenceRef?: string; verdict: string }[]; // rows whose verdict is not one of the four words
   overridden?: { claimId: string; evidenceRef?: string; from: Verdict; to: Verdict }[]; // a later file changed the verdict
   // Skeptic-quality control (planted trap pairs): failed lists honeypots the
   // skeptic graded supported|partial — a non-empty list blocks --require-verify.
-  honeypots?: { planted: number; caught: number; failed: string[] };
+  // `ungraded` lists the traps left without a verdict: nobody checked the skeptic there.
+  honeypots?: { planted: number; caught: number; failed: string[]; ungraded?: string[] };
 }
 
 // ---- backlog / TDD fix cards --------------------------------------------

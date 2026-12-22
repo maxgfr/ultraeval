@@ -36,6 +36,7 @@ Commands:
   init     --target <path> --out <run> [--kind skill|codebase] [--category <c>] [--mode audit|improve|deep] [--bar <n>] [--since <ref>]
              [--scope <glob[,glob]>] [--no-gitignore]
              Scaffold an eval run: detect the target, write eval.config.json + starter dimensions + provenance.
+             Refuses an --out that already holds findings or verdicts.
              --bar calibrates the meets-expectations threshold (default 80); the applied bar is recorded in the scorecard.
              --since <git-ref> diff-scopes the eval (PR gating): contracts target the changed set; check warns on out-of-scope findings.
              --scope file-scopes the eval to target-relative globs (e.g. a métier eval: --category métier --scope "src/domain/**");
@@ -56,7 +57,8 @@ Commands:
              Emit BRAINSTORM.todo.md (divergent lenses); --rank folds opportunities.json into findings.json (--check gates them).
   compare  --run <new> --base <old> [--json] [--gate]
              Diff two eval runs -> COMPARE.md (score delta, resolved/introduced/retitled findings).
-             --json prints the result; --gate exits 1 when the score dropped, a new P0 defect appeared, or either run has no findings.json or scorecard.json.
+             --json prints the result; --gate exits 1 when the score dropped, a new P0 defect appeared, a known finding got a worse severity,
+             the verdict was lost, or either run has no findings.json or scorecard.json. A broken record exits 2.
   check    --run <run> [--semantic] [--require-verify] [--strict] [--strict-scope] [--min-findings n] [--coverage-min f] [--json]
              Grounding gate: every finding must resolve to a real file:line in the target (or a run: artifact).
              A file-scoped run (init --scope) also fails findings cited only outside the scope (tag scope-exempt to downgrade to a warning).
@@ -68,7 +70,8 @@ Commands:
              --honeypots plants n trap pairs (ground truth in VERIFY.honeypots.json — never show it to skeptics);
              a trap graded supported OR partial fails --apply and blocks check --require-verify.
              Worklist mode always exits 0; only --apply can fail: on a refuted or unsupported finding, a trap graded
-             supported, or a finding still without a verdict (INCOMPLETE).
+             supported, or a cited pair still without a verdict (INCOMPLETE).
+             A worklist that already carries verdicts is moved to VERIFY.todo.saved-<n>.json, never overwritten.
   backlog  --run <run> [--tdd] [--out <dir>]
              Emit BACKLOG.json + REMEDIATION.md from confirmed findings; --tdd also writes fixes/FIX-*.md cards.
   fix      --run <run> [--task FIX-XXX] [--workflow]
@@ -84,7 +87,7 @@ Commands:
   score    --run <run> [--json] [--history [file]]
              Reduce judges.jsonl + config dimensions to a weighted scorecard.json (0-100 + meets-expectations).
              Exits 2 without judges.jsonl or a readable findings.json. A planned judge that left no verdict keeps
-             meets-expectations false unless runs/budget.md records the cut.
+             meets-expectations false unless runs/budget.md records the cut ("judges: 3 lenses -> 2" excuses one).
              --history appends a one-line ledger entry; the default file is evals/history.jsonl anchored to the
              TARGET repo's git root (stable across cwds), or under the cwd when the target is not a git repo.
   history  [--run <run>] [--file <f>] [<path>] [--json]
@@ -92,6 +95,7 @@ Commands:
              Ledger resolution: an explicit <path>/--file, else the --run target-anchored default; --json emits the raw array.
   rejudge  --run <run> --out <run2>
              Reuse a completed run's artifacts with a FRESH judge panel (test-retest verdict stability).
+             Refuses an --out that already holds a run.
              Dispatch <run2>/agents/judge.md (optional, Claude Code: rejudge.workflow.mjs), then score --run <run2> and compare --run <run2> --base <run>.
   render   --run <run> [--out <dir>] [--no-html] [--no-md] [--sarif]
              Self-contained dashboard (index.html + index.md), including the verdict when scorecard.json exists.
@@ -334,6 +338,7 @@ function cmdVerify(args: Args): void {
     const planted = todo.planted ?? 0;
     const hp = honeypots ? ` (incl. ${planted} honeypot(s))` : "";
     console.log(`ultraeval verify: ${todo.pairs.length} pair(s)${hp} -> ${run}/${todoName} (fill verdicts, then --apply <file>)`);
+    if (todo.saved) console.log(`  ! the verdicts already written there were kept in ${todo.saved}`);
     if (todo.beyondCap)
       console.log(`  ! ${todo.beyondCap} more cited pair(s) lie beyond the cap and will not be graded — raise --max-verify, or report them as unverified`);
     if (honeypots && planted < honeypots)

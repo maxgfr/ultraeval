@@ -1,8 +1,19 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, renameSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { CAPS, VALID_VERDICTS } from "./types.js";
 import type { EvalConfig, Finding, FindingsDoc, Verdict, VerdictItem, VerdictsFile, VerifyPair, VerifyResult, VerifyTodo } from "./types.js";
-import { exists, extractContext, parseEvidenceRef, readJson, resolveEvidence, resolveTargetAbs, SEV_ORDER, writeJson, writeText } from "./util.js";
+import {
+  exists,
+  extractContext,
+  parseEvidenceRef,
+  readFindings,
+  readJson,
+  resolveEvidence,
+  resolveTargetAbs,
+  SEV_ORDER,
+  writeJson,
+  writeText,
+} from "./util.js";
 
 export interface VerifyOpts {
   maxVerify?: number;
@@ -26,7 +37,7 @@ function mulberry32(seed: number): () => number {
 // Phase A — build the claim<->evidence worklist a skeptic fills in.
 export function buildWorklist(runDir: string, maxVerify: number = CAPS.maxVerify): VerifyTodo {
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
-  const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
+  const doc = readFindings(runDir);
   const findings = (doc.findings ?? []).filter((f) => f.status !== "dismissed").sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
   const pairs: VerifyPair[] = [];
   let beyondCap = 0;
@@ -52,6 +63,39 @@ export function buildWorklist(runDir: string, maxVerify: number = CAPS.maxVerify
   return { run: runDir, pairs, ...(beyondCap ? { beyondCap } : {}) };
 }
 
+const pairKey = (v: { claimId: string; evidenceRef?: string }) => `${v.claimId}␟${v.evidenceRef ?? ""}`;
+
+// The cited pairs no verdict answers, within the default cap and beyond it. A row
+// without evidenceRef stands for a finding that cites one place, never for several;
+// a row stamped with the claim it graded says nothing about a claim edited since.
+export function ungradedPairs(runDir: string, verdicts: VerdictItem[]): { required: VerifyPair[]; beyondCap: VerifyPair[]; total: number } {
+  const all = buildWorklist(runDir, Number.POSITIVE_INFINITY).pairs;
+  const refs = new Map<string, Set<string>>();
+  for (const p of all) refs.set(p.claimId, (refs.get(p.claimId) ?? new Set()).add(p.evidenceRef));
+  const rows = new Map((verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict)).map((v) => [pairKey(v), v]));
+  const ungraded = (p: VerifyPair) => {
+    const row = rows.get(pairKey(p)) ?? (refs.get(p.claimId)?.size === 1 ? rows.get(pairKey({ claimId: p.claimId })) : undefined);
+    return !row || (row.gradedClaim !== undefined && row.gradedClaim !== p.claim);
+  };
+  return { required: all.slice(0, CAPS.maxVerify).filter(ungraded), beyondCap: all.slice(CAPS.maxVerify).filter(ungraded), total: all.length };
+}
+
+// Regenerating a worklist must not erase the verdicts someone wrote in it.
+function setFilledAside(path: string): string | undefined {
+  if (!exists(path)) return undefined;
+  let filled = true; // unreadable = edited by hand: keep it
+  try {
+    const data = readJson<VerdictsFile | VerdictItem[]>(path);
+    filled = (Array.isArray(data) ? data : (data.pairs ?? [])).some((p) => p?.verdict);
+  } catch {}
+  if (!filled) return undefined;
+  let n = 1;
+  const saved = () => path.replace(/\.json$/, `.saved-${n}.json`);
+  while (exists(saved())) n++;
+  renameSync(path, saved());
+  return saved();
+}
+
 export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
   // --shard and --shards are one knob in two halves. Half of it used to be
   // ignored in silence AND fall through to the UNSHARDED filenames, so a
@@ -72,12 +116,15 @@ export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
     planted = h.planted; // may be < requested (or 0) when the run is too small to cross-pair
   }
   const out: VerifyTodo = { run: runDir, pairs };
-  writeJson(join(runDir, sh ? `VERIFY.todo.${opts.shard}.json` : "VERIFY.todo.json"), out);
+  const todoPath = join(runDir, sh ? `VERIFY.todo.${opts.shard}.json` : "VERIFY.todo.json");
+  const saved = setFilledAside(todoPath);
+  writeJson(todoPath, out);
   writeText(join(runDir, sh ? `VERIFY.${opts.shard}.md` : "VERIFY.md"), renderWorklistMd(out));
   // Surface the honeypot count to the caller AFTER writing — the on-disk
   // worklist stays a clean { run, pairs } the skeptic fills in.
   if (planted !== undefined) out.planted = planted;
   if (full.beyondCap) out.beyondCap = full.beyondCap;
+  if (saved) out.saved = saved;
   return out;
 }
 
@@ -202,6 +249,7 @@ interface LoadedVerdicts {
   verdicts: VerdictItem[];
   ignored: NonNullable<VerifyResult["ignored"]>;
   overridden: NonNullable<VerifyResult["overridden"]>;
+  blank: string[]; // claim ids of the rows left without a verdict
 }
 
 function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
@@ -209,6 +257,7 @@ function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
   const merged = new Map<string, VerdictItem>();
   const ignored: LoadedVerdicts["ignored"] = [];
   const overridden: LoadedVerdicts["overridden"] = [];
+  const blank: string[] = [];
   for (const f of files) {
     // Resolve as given (cwd) first, else relative to the run dir — so `--apply
     // verdicts.json` works whether the file sits in cwd or inside the run.
@@ -230,27 +279,37 @@ function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
       // An unfilled or misspelled row is not a verdict: it must not erase the one
       // another file carries for the same pair.
       if (!VALID_VERDICTS.includes(v.verdict)) {
+        blank.push(v.claimId);
         if (v.verdict) ignored.push({ ...at, verdict: String(v.verdict) });
         continue;
       }
-      const k = `${v.claimId}␟${v.evidenceRef ?? ""}`;
+      const k = pairKey(v);
       const before = merged.get(k);
       if (before && before.verdict !== v.verdict) overridden.push({ ...at, from: before.verdict, to: v.verdict });
       merged.set(k, v);
     }
   }
-  return { verdicts: [...merged.values()], ignored, overridden };
+  return { verdicts: [...merged.values()], ignored, overridden, blank };
 }
 
 export function applyVerdicts(runDir: string, spec: string): VerifyResult {
-  const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
-  const { verdicts: all, ignored, overridden } = loadVerdicts(runDir, spec);
+  const doc = readFindings(runDir);
+  const { verdicts: all, ignored, overridden, blank } = loadVerdicts(runDir, spec);
   const trapIds = loadHoneypotIds(runDir);
   // Honeypot verdicts never reach the findings ledger — they grade the skeptic.
+  const statements = new Map(doc.findings.map((f) => [f.id, f.statement]));
   const result = reduceVerdicts(
-    all.filter((v) => !trapIds.has(v.claimId)),
-    doc.findings ?? [],
+    all.filter((v) => !trapIds.has(v.claimId)).map((v) => ({ ...v, gradedClaim: statements.get(v.claimId) })),
+    doc.findings,
   );
+  // The same coverage `check --require-verify` asks for: one graded citation does
+  // not adjudicate the others.
+  const ungraded = ungradedPairs(runDir, result.verdicts).required;
+  if (ungraded.length) {
+    result.ok = false;
+    result.ungraded = ungraded.map((p) => ({ claimId: p.claimId, evidenceRef: p.evidenceRef }));
+    result.unadjudicated = [...new Set([...result.unadjudicated, ...ungraded.map((p) => p.claimId)])];
+  }
   if (ignored.length) result.ignored = ignored;
   if (overridden.length) result.overridden = overridden;
   if (trapIds.size) {
@@ -259,7 +318,9 @@ export function applyVerdicts(runDir: string, spec: string): VerifyResult {
     const caught = new Set(graded.filter((v) => v.verdict === "refuted" || v.verdict === "unsupported").map((v) => v.claimId));
     for (const id of failed) caught.delete(id); // any supported grade on a trap is a failure
     result.honeypots = { planted: trapIds.size, caught: caught.size, failed };
-    if (failed.length) result.ok = false;
+    const untouched = [...new Set(blank)].filter((id) => trapIds.has(id) && !graded.some((v) => v.claimId === id));
+    if (untouched.length) result.honeypots.ungraded = untouched;
+    if (failed.length || untouched.length) result.ok = false;
   }
   writeJson(join(runDir, "VERIFY.json"), result);
   return result;
@@ -271,11 +332,15 @@ export function formatVerifyReport(r: VerifyResult): string {
     `${head}  ${r.adjudicated} adjudicated · ${r.supported} supported · ${r.partial} partial · ${r.refuted} refuted · ${r.unsupported} unsupported`,
     ...(r.honeypots ? [`  honeypots: ${r.honeypots.caught}/${r.honeypots.planted} caught`] : []),
     ...(r.honeypots?.failed ?? []).map((f) => `  ✗ honeypot ${f} graded supported — the skeptic is rubber-stamping; re-verify with a fresh skeptic`),
+    ...(r.honeypots?.ungraded ?? []).map((f) => `  ! ${f} is a pair of the worklist and still has no verdict`),
     ...r.failures.map((f) => `  ✗ ${f} not supported by its evidence`),
     ...(r.ignored ?? []).map(
       (v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: "${v.verdict}" is not a verdict (supported|partial|refuted|unsupported) — ignored`,
     ),
     ...(r.overridden ?? []).map((v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: ${v.from} replaced by ${v.to} from a later file`),
-    ...r.unadjudicated.map((f) => `  ! ${f} still unadjudicated`),
+    ...r.unadjudicated.map((f) => {
+      const refs = (r.ungraded ?? []).filter((p) => p.claimId === f).map((p) => p.evidenceRef);
+      return `  ! ${f} still unadjudicated${refs.length ? ` — no verdict @ ${refs.join(", ")}` : ""}`;
+    }),
   ].join("\n");
 }

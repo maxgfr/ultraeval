@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CALIBRATION_FIXTURE, MAX_DIMENSION_SCORE, MEETS_BAR, VALID_SEVERITIES } from "./types.js";
 import type { EvalConfig, FindingsDoc, JudgeLine, Scorecard } from "./types.js";
-import { exists, readJson, readText, resolveTargetAbs, writeJson } from "./util.js";
+import { exists, readFindings, readJson, readText, resolveTargetAbs, writeJson } from "./util.js";
 
 // A malformed non-blank line is NEVER dropped: silently skipping it deletes a
 // verdict from the panel (a torn dissenting line would flip the run to MEETS),
@@ -90,7 +90,7 @@ export function isCalibrated(cal: JudgeLine["calibration"]): boolean {
   });
 }
 
-export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: FindingsDoc, opts: { panelCutRecorded?: boolean } = {}): Scorecard {
+export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: FindingsDoc, opts: { panelCut?: number } = {}): Scorecard {
   // Public entry point: an MCP/library consumer must not be able to bypass the
   // rubric check by calling computeScore with hand-built verdicts.
   validateJudges(cfg, judges);
@@ -129,10 +129,14 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   // A planned judge that crashed leaves no line, and a missing line reads exactly
   // like a smaller panel. Any single "no" caps the verdict, so an absent judge
   // may be the dissent: the panel cannot green-light until it is complete, or
-  // until the cut is owned in runs/budget.md.
+  // until the cut is owned in runs/budget.md. The cut excuses the judges it
+  // names a number for, not the others. Two lines with one lens are one judge
+  // that ran twice, not two.
   const expected = cfg.panel?.length;
-  const missingJudges = expected !== undefined && judges.length > 0 ? Math.max(0, expected - judges.length) : 0;
-  const panelVeto = missingJudges > 0 && !opts.panelCutRecorded;
+  const lenses = new Set(judges.map((j, i) => (typeof j.lens === "string" && j.lens.trim().toLowerCase()) || i)).size;
+  const missingFrom = (planned: number | undefined) => (planned !== undefined && judges.length > 0 ? Math.max(0, planned - lenses) : 0);
+  const missingJudges = missingFrom(expected);
+  const panelVeto = missingFrom(expected !== undefined && opts.panelCut !== undefined ? Math.min(expected, opts.panelCut) : expected) > 0;
   const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto && !panelVeto;
   const meetsExpectations = meetsBase && overall >= bar;
 
@@ -152,7 +156,7 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
       : calibrationVeto
         ? "no judge passed calibration on the golden fixture — an uncalibrated panel cannot green-light the verdict"
         : panelVeto
-          ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl — dispatch the missing judge(s), or record the cut in runs/budget.md`
+          ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl (one lens = one judge) — dispatch the missing judge(s), or record the cut in runs/budget.md as "judges: ${expected} lenses -> <kept>"`
           : overall < bar
             ? `weighted score ${overall} is below the ${bar} bar`
             : `no P0, judges agree, score ${overall} >= ${bar}`;
@@ -172,15 +176,31 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   };
 }
 
-function readFindings(runDir: string): FindingsDoc {
-  const p = join(runDir, "findings.json");
-  if (!exists(p)) throw new Error("no findings.json — the verdict depends on the live P0 findings; run the Findings stage and `check` first");
-  const doc = readJson<FindingsDoc>(p);
-  if (!Array.isArray(doc?.findings)) throw new Error('findings.json has no "findings" array — run `check --run <run>` and repair it before scoring');
+// "judges: 3 lenses -> 2", the bullet eval.workflow.mjs writes: the number after
+// the arrow is the size of the panel that was kept. Prose without that number
+// does not say how many judges are excused, so it excuses none.
+const JUDGE_CUT_RE = /\bjudges?\b.*?(?:->|→)\s*(\d+)/i;
+export const isJudgeCut = (line: string): boolean => JUDGE_CUT_RE.test(line);
+function recordedPanel(runDir: string): number | undefined {
+  const p = join(runDir, "runs", "budget.md");
+  if (!exists(p)) return undefined;
+  const kept = readText(p)
+    .split("\n")
+    .map((l) => JUDGE_CUT_RE.exec(l)?.[1])
+    .filter((n) => n !== undefined)
+    .map(Number);
+  return kept.length ? Math.min(...kept) : undefined;
+}
+
+// Findings whose severity can be trusted: an unknown one could hide a P0.
+export function readRatedFindings(runDir: string): FindingsDoc {
+  if (!exists(join(runDir, "findings.json")))
+    throw new Error("no findings.json — the verdict depends on the live P0 findings; run the Findings stage and `check` first");
+  const doc = readFindings(runDir);
   for (const f of doc.findings)
     if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
       throw new Error(
-        `findings.json: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) — run \`check\` and repair it before scoring`,
+        `${join(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) — run \`check\` and repair it first`,
       );
   return doc;
 }
@@ -192,9 +212,8 @@ export function scoreRun(runDir: string): Scorecard {
   if (!judges.length) throw new Error("no judge verdicts in judges.jsonl — the Judge phase has not run; dispatch judges (agents/judge.md) first");
   // A live P0 caps the verdict, so a findings record that is absent or unreadable
   // must stop the score: read as "no findings", it would lift that cap.
-  const doc = readFindings(runDir);
-  const budget = join(runDir, "runs", "budget.md");
-  const sc = computeScore(cfg, judges, doc, { panelCutRecorded: exists(budget) && /judge/i.test(readText(budget)) });
+  const doc = readRatedFindings(runDir);
+  const sc = computeScore(cfg, judges, doc, { panelCut: recordedPanel(runDir) });
   if (cfg.provenance) sc.provenance = cfg.provenance;
   // A one-shot scorecard is indicative (single pass, usually a self-judge) —
   // stamp it so trends and comparisons can tell the two rigor levels apart.
@@ -225,7 +244,7 @@ export function appendHistory(runDir: string, file: string): HistoryEntry {
   const scPath = join(runDir, "scorecard.json");
   if (!exists(scPath)) throw new Error("no scorecard.json — run `score --run <run>` first, then --history");
   const sc = readJson<Scorecard>(scPath);
-  const doc = exists(join(runDir, "findings.json")) ? readJson<FindingsDoc>(join(runDir, "findings.json")) : { findings: [] };
+  const doc = readFindings(runDir);
   const live = (doc.findings ?? []).filter((f) => f.status !== "dismissed");
   const commit = sc.provenance?.targetGit?.commit;
   const protocol = sc.provenance?.protocolVersion;

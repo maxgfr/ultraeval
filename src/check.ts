@@ -2,10 +2,10 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { extractUnits, findingRefs, isCited } from "./citations.js";
 import { dimensionsHash } from "./init.js";
-import { CAPS, VALID_EFFORT, VALID_IMPACT, VALID_SEVERITIES, VALID_VERDICTS } from "./types.js";
-import type { CheckResult, Effort, EvalConfig, FindingsDoc, Impact, Severity, Verdict, VerifyResult } from "./types.js";
+import { CAPS, VALID_EFFORT, VALID_IMPACT, VALID_SEVERITIES } from "./types.js";
+import type { CheckResult, Effort, EvalConfig, FindingsDoc, Impact, Severity, VerifyResult } from "./types.js";
 import { exists, inScope, parseEvidenceRef, readJson, readText, resolveEvidence, resolveTargetAbs } from "./util.js";
-import { buildWorklist, reduceVerdicts } from "./verify.js";
+import { reduceVerdicts, ungradedPairs } from "./verify.js";
 
 export interface CheckOpts {
   semantic?: boolean;
@@ -135,7 +135,8 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
   if (exists(backlogPath)) {
     try {
       const bl = readJson<{ tasks?: { id: string; findingId: string; status?: string }[] }>(backlogPath);
-      for (const t of bl.tasks ?? []) {
+      if (!Array.isArray(bl?.tasks)) errors.push('BACKLOG.json has no "tasks" array — run `backlog --run <run> --tdd` again');
+      for (const t of bl?.tasks ?? []) {
         const f = findings.find((x) => x.id === t.findingId);
         if (!f) errors.push(`BACKLOG ${t.id} references ${t.findingId} which is not a finding`);
         else if (f.status === "dismissed") errors.push(`BACKLOG ${t.id} references dismissed finding ${t.findingId}`);
@@ -171,6 +172,15 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
         const v = readJson<VerifyResult>(verifyPath);
         const reReduced = reduceVerdicts(v.verdicts ?? [], findings);
         if (!v.adjudicated && liveFindings.length > 0) errors.push("--require-verify: VERIFY.json has no adjudicated verdicts");
+        // Without --semantic nothing below reads the refusals themselves.
+        if (!opts.semantic)
+          for (const fid of new Set([...(v.failures ?? []), ...reReduced.failures]))
+            if (liveFindings.some((f) => f.id === fid))
+              errors.push(`--require-verify: ${fid} was refuted/unsupported by verification — dismiss it or fix the claim`);
+        if (v.honeypots?.ungraded?.length)
+          errors.push(
+            `--require-verify: ${v.honeypots.ungraded.length} pair(s) of the worklist were never graded (${v.honeypots.ungraded.join(", ")}) — grade every row, then \`verify --apply\` again`,
+          );
         if (v.honeypots?.failed?.length)
           errors.push(
             `--require-verify: ${v.honeypots.failed.length} honeypot(s) graded supported (${v.honeypots.failed.join(", ")}) — the skeptic rubber-stamped; re-verify with a fresh skeptic`,
@@ -197,40 +207,17 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
         // findings.json with the SAME pure builder `verify` uses (buildWorklist),
         // and fail closed on any pair without an adjudicated verdict row.
         //
-        // Cap-awareness: buildWorklist applies the maxVerify cap itself, so the
-        // re-derived list is ALREADY the (possibly truncated) worklist an honest
-        // default-cap `verify` would emit — every pair in it must be adjudicated,
-        // and there is no beyond-cap remainder to excuse a shortfall. A verdict row
-        // WITHOUT an evidenceRef is a legacy finding-level grade we cannot pin to a
-        // pair; it credits every pair of its finding (the real `verify --apply`
-        // flow always stamps evidenceRef, so this only affects hand-authored
-        // ledgers and never weakens coverage on a genuine run).
-        let expectedPairs: { claimId: string; evidenceRef: string }[] = [];
-        let beyondCap: typeof expectedPairs = [];
-        try {
-          const all = buildWorklist(runDir, Number.POSITIVE_INFINITY).pairs;
-          expectedPairs = all.slice(0, CAPS.maxVerify);
-          beyondCap = all.slice(CAPS.maxVerify);
-        } catch {
-          expectedPairs = [];
-        }
-        const pairKeys = new Set<string>();
-        const findingLevel = new Set<string>();
-        for (const vr of v.verdicts ?? []) {
-          if (!vr || !VALID_VERDICTS.includes(vr.verdict as Verdict)) continue;
-          if (vr.evidenceRef) pairKeys.add(`${vr.claimId}␟${vr.evidenceRef}`);
-          else findingLevel.add(vr.claimId);
-        }
-        const ungraded = (p: { claimId: string; evidenceRef: string }) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}␟${p.evidenceRef}`);
-        const uncovered = expectedPairs.filter(ungraded);
+        // Cap-awareness: what an honest default-cap `verify` would emit must be
+        // graded; the pairs beyond it are only reported.
+        const { required: uncovered, beyondCap, total } = ungradedPairs(runDir, v.verdicts ?? []);
         // A finding with no verdict at all already fails above: only the extra
         // evidence of an adjudicated finding is excused by the cap.
         const pendingBeyondCap = beyondCap.filter((p) => pending.includes(p.claimId)).length;
         if (pendingBeyondCap)
           errors.push(
-            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap — re-run \`verify --max-verify ${expectedPairs.length + beyondCap.length}\` to grade them too`,
+            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap — re-run \`verify --max-verify ${total}\` to grade them too`,
           );
-        const ungradedBeyondCap = beyondCap.filter((p) => ungraded(p) && !pending.includes(p.claimId)).length;
+        const ungradedBeyondCap = beyondCap.filter((p) => !pending.includes(p.claimId)).length;
         if (ungradedBeyondCap)
           warnings.push(
             `${ungradedBeyondCap} cited pair(s) beyond the ${CAPS.maxVerify}-pair cap carry no verdict — this gate does not require one; report them as unverified or re-run verify with a higher --max-verify`,
@@ -243,11 +230,11 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
               .map((p) => `${p.claimId} @ ${p.evidenceRef}`)
               .join(
                 ", ",
-              )}${uncovered.length > 6 ? ", …" : ""}) — a per-finding grade cannot stand in for a per-pair one; re-run \`verify\` + \`verify --apply\` so every cited evidence ref is adjudicated (findings: ${claims.join(", ")})`,
+              )}${uncovered.length > 6 ? ", …" : ""}) — a per-finding grade cannot stand in for a per-pair one, nor an old grade for an edited claim; re-run \`verify\` + \`verify --apply\` so every cited evidence ref is adjudicated (findings: ${claims.join(", ")})`,
           );
         }
-      } catch {
-        errors.push("--require-verify: VERIFY.json is not valid JSON");
+      } catch (e) {
+        errors.push(`--require-verify: VERIFY.json could not be checked against the findings — ${(e as Error).message}`);
       }
     }
   }
@@ -302,7 +289,8 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
           .filter(Boolean),
       );
     } catch {
-      warnings.push(`diff scope: could not resolve ${sinceRef} in the target — out-of-scope findings not checked`);
+      // --strict-scope asked for a gate: a scope nobody could check is not a pass.
+      (opts.strictScope ? errors : warnings).push(`diff scope: could not resolve ${sinceRef} in the target — out-of-scope findings not checked`);
     }
     if (changed) {
       for (const f of findings) {
@@ -363,7 +351,8 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
     if (!exists(summaryPath) || !/budget/i.test(readText(summaryPath)))
       warnings.push("runs/budget.md records coverage cuts but SUMMARY.md does not mention them — report every cut in the summary");
   }
-  if (!cfg.provenance) warnings.push("legacy run (pre-protocol) — no provenance recorded; re-init to stamp engine/protocol/rubric versions");
+  if (!cfg.provenance)
+    warnings.push("legacy run (pre-protocol) — no provenance recorded; a new `init` in a fresh --out stamps engine/protocol/rubric versions");
   // The dimensionsHash is stamped at init but was never re-validated by any
   // consumer. Recompute it from the live dimensions; a mismatch means the rubric
   // was refined after init. This is only ever a WARNING — the protocol EXPECTS

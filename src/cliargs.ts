@@ -97,9 +97,10 @@ export function parse(argv: string[]): Args {
     else if (a.startsWith("--")) {
       if (VALUE_FLAGS.has(a)) {
         // `verify --apply` with its value forgotten used to fall back to worklist
-        // mode, overwrite the filled verdicts and exit 0.
+        // mode, overwrite the filled verdicts and exit 0. An empty value (an unset
+        // shell variable) is the same mistake.
         const next = argv[++i];
-        if (next === undefined || next.startsWith("--")) throw new Error(`${a} needs a value`);
+        if (next === undefined || !next.trim() || next.startsWith("--")) throw new Error(`${a} needs a value`);
         args[a.slice(2)] = next;
       } else if (OPTIONAL_VALUE_FLAGS.has(a)) {
         const next = argv[i + 1];

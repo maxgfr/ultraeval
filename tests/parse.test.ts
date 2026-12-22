@@ -19,6 +19,9 @@ describe("cliargs — parse()", () => {
   it("a VALUE_FLAG whose value is missing is a usage error, at the end of argv or before another flag", () => {
     expect(() => parse(["--run"])).toThrow(/--run needs a value/);
     expect(() => parse(["--target", "--out"])).toThrow(/--target needs a value/);
+    // `--apply "$UNSET"`: an empty value fell back to worklist mode the same way.
+    expect(() => parse(["--apply", ""])).toThrow(/--apply needs a value/);
+    expect(() => parse(["--min-findings", " "])).toThrow(/--min-findings needs a value/);
   });
 
   it("an OPTIONAL_VALUE_FLAG takes a following non-flag value", () => {

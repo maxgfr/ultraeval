@@ -53,6 +53,35 @@ describe("cli — unknown flags are rejected, never silently ignored", () => {
   });
 });
 
+describe("cli — verdicts already written are never erased", () => {
+  const filled = (): { dir: string; before: string } => {
+    const dir = sampleRun();
+    run(["verify", "--run", dir]);
+    const p = join(dir, "VERIFY.todo.json");
+    const todo = JSON.parse(readFileSync(p, "utf8"));
+    for (const pair of todo.pairs) pair.verdict = "supported";
+    writeFileSync(p, JSON.stringify(todo));
+    return { dir, before: readFileSync(p, "utf8") };
+  };
+
+  it("verify --apply with an empty value exits 2 and leaves the filled worklist alone", () => {
+    const { dir, before } = filled();
+    expect(run(["verify", "--run", dir, "--apply", ""]).status).toBe(2);
+    expect(readFileSync(join(dir, "VERIFY.todo.json"), "utf8")).toBe(before);
+  });
+
+  it("verify again over a filled worklist keeps it aside and says where", () => {
+    const { dir, before } = filled();
+    const r = run(["verify", "--run", dir, "--max-verify", "2"]);
+    expect(r.status).toBe(0);
+    const saved = /kept in (.*\.json)/.exec(r.out)?.[1] ?? "";
+    expect(readFileSync(saved, "utf8")).toBe(before);
+    expect(run(["verify", "--run", dir, "--apply", saved]).status).toBe(0);
+    // An untouched worklist holds nothing to keep.
+    expect(run(["verify", "--run", dir]).out).not.toMatch(/kept in/);
+  });
+});
+
 // A gate the user thinks is running, but isn't, is worse than no gate. Both
 // holes below exited 0 while quietly doing nothing, so CI stayed green.
 describe("cli — a gate can never be disarmed by a bad flag value", () => {

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Analysis, EvalConfig, FindingsDoc, Opportunity } from "./types.js";
 import { VALID_EFFORT, VALID_IMPACT } from "./types.js";
-import { exists, opportunityPriority, opportunityValue, readJson, titleKey, writeJson, writeText } from "./util.js";
+import { exists, opportunityPriority, opportunityValue, readFindings, readJson, titleKey, writeJson, writeText } from "./util.js";
 
 // Divergent → convergent, grounded. Phase A emits a structured worklist across
 // lenses (internal health + product); the AI fills opportunities.json; Phase B
@@ -76,7 +76,7 @@ export function rankBrainstorm(runDir: string): RankResult {
   const raw = readJson<{ opportunities?: Opportunity[] } | Opportunity[]>(oppsPath);
   const opps = Array.isArray(raw) ? raw : raw?.opportunities;
   if (!Array.isArray(opps)) throw new Error('opportunities.json has no "opportunities" array — expected {"opportunities":[...]} or a bare array');
-  const doc: FindingsDoc = exists(join(runDir, "findings.json")) ? readJson<FindingsDoc>(join(runDir, "findings.json")) : { findings: [] };
+  const doc: FindingsDoc = exists(join(runDir, "findings.json")) ? readFindings(runDir) : { findings: [] };
 
   let maxN = 0;
   for (const f of doc.findings) {

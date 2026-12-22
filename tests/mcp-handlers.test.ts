@@ -59,6 +59,20 @@ async function errorText(name: string, args: Record<string, unknown>): Promise<s
   return result!.content[0]!.text;
 }
 
+describe("ultraeval_history", () => {
+  it("reads the ledger `score --history` writes, and names the lines it cannot read", async () => {
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["init", "-q", TARGET]);
+    mkdirSync(join(TARGET, "evals"), { recursive: true });
+    writeFileSync(join(TARGET, "evals", "history.jsonl"), '{"overall":70}\n{"overall"\n');
+    const r = await ok("ultraeval_history", { run: RUN });
+    expect(r.entries).toEqual([{ overall: 70 }]);
+    expect(r.unreadable_lines).toEqual([2]);
+    rmSync(join(TARGET, "evals"), { recursive: true });
+    rmSync(join(TARGET, ".git"), { recursive: true });
+  });
+});
+
 describe("lifecycle methods", () => {
   it("negotiates a protocol version and advertises all three primitives", async () => {
     const res = await rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });

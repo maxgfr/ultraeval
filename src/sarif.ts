@@ -1,6 +1,6 @@
 import { join, relative, sep } from "node:path";
 import type { EvalConfig, FindingsDoc, Severity } from "./types.js";
-import { type LineCache, readJson, resolveEvidence, resolveTargetAbs, writeJson } from "./util.js";
+import { type LineCache, readFindings, readJson, resolveEvidence, resolveTargetAbs, writeJson } from "./util.js";
 
 // SARIF 2.1.0 (OASIS) export — lets GitHub code scanning and other standard
 // tooling ingest an eval run directly. Levels map from the codified severities
@@ -89,7 +89,7 @@ export function buildSarif(cfg: EvalConfig, doc: FindingsDoc, runDir: string): S
 
 export function writeSarif(runDir: string, out?: string): string {
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
-  const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
+  const doc = readFindings(runDir);
   const p = join(out ?? runDir, "eval.sarif");
   writeJson(p, buildSarif(cfg, doc, runDir));
   return p;

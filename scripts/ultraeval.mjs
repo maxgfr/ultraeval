@@ -19635,25 +19635,25 @@ function computeSurprises(graph) {
     tierOf3.set(m.slug, m.tier);
   }
   const pairCount = /* @__PURE__ */ new Map();
-  const pairKey = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+  const pairKey2 = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
   const candidates = [];
   for (const e of graph.moduleEdges) {
     if (e.dangling) continue;
     const ca = commOf.get(e.from);
     const cb = commOf.get(e.to);
     if (ca === void 0 || cb === void 0 || ca === cb) continue;
-    pairCount.set(pairKey(ca, cb), (pairCount.get(pairKey(ca, cb)) ?? 0) + 1);
+    pairCount.set(pairKey2(ca, cb), (pairCount.get(pairKey2(ca, cb)) ?? 0) + 1);
     if (!DEP_KINDS.has(e.kind)) continue;
     if (tierOf3.get(e.to) === 0) continue;
     candidates.push({ edge: e, comms: [ca, cb] });
   }
-  return candidates.filter((c2) => pairCount.get(pairKey(c2.comms[0], c2.comms[1])) <= MAX_PAIR_EDGES).map((c2) => ({
+  return candidates.filter((c2) => pairCount.get(pairKey2(c2.comms[0], c2.comms[1])) <= MAX_PAIR_EDGES).map((c2) => ({
     from: c2.edge.from,
     to: c2.edge.to,
     kind: c2.edge.kind,
     weight: c2.edge.weight,
     communities: c2.comms,
-    pairEdges: pairCount.get(pairKey(c2.comms[0], c2.comms[1]))
+    pairEdges: pairCount.get(pairKey2(c2.comms[0], c2.comms[1]))
   })).sort((a, b) => a.pairEdges - b.pairEdges || byStr(a.from, b.from) || byStr(a.to, b.to)).slice(0, SURPRISE_CAP);
 }
 function isSurprising(graph, from, to) {
@@ -29938,7 +29938,7 @@ var SEVERITY_DEFS = {
 };
 var VALID_IMPACT = ["high", "med", "low"];
 var VALID_EFFORT = ["S", "M", "L"];
-var PROTOCOL_VERSION = "4";
+var PROTOCOL_VERSION = "5";
 var RUBRIC_VERSION = "2";
 var CALIBRATION_FIXTURE = [
   { id: "grounding", name: "Correctness & grounding", expected: 1, tolerance: 1 },
@@ -30283,7 +30283,7 @@ function rankBrainstorm(runDir) {
   const raw = readJson(oppsPath);
   const opps = Array.isArray(raw) ? raw : raw?.opportunities;
   if (!Array.isArray(opps)) throw new Error('opportunities.json has no "opportunities" array \u2014 expected {"opportunities":[...]} or a bare array');
-  const doc = exists(join33(runDir, "findings.json")) ? readJson(join33(runDir, "findings.json")) : { findings: [] };
+  const doc = exists(join33(runDir, "findings.json")) ? readFindings(runDir) : { findings: [] };
   let maxN = 0;
   for (const f of doc.findings) {
     const m = /^F(\d+)$/.exec(f.id);
@@ -30775,6 +30775,9 @@ function initRun(opts) {
     ...opts.bar !== void 0 && Number.isFinite(opts.bar) ? { meetsBar: opts.bar } : {}
   };
   const runDir = resolve13(process.cwd(), opts.out);
+  const held = ["findings.json", "VERIFY.json", "judges.jsonl", "scorecard.json"].filter((f) => exists(join35(runDir, f)));
+  if (held.length)
+    throw new Error(`${runDir} already holds an evaluation (${held.join(", ")}) \u2014 give a new --out, or remove it first with \`clean --run ${opts.out} --all\``);
   ensureDir(join35(runDir, "runs"));
   ensureDir(join35(runDir, "research"));
   writeJson(join35(runDir, "eval.config.json"), cfg);
@@ -30783,7 +30786,7 @@ function initRun(opts) {
 }
 
 // src/verify.ts
-import { readdirSync as readdirSync5 } from "fs";
+import { readdirSync as readdirSync5, renameSync as renameSync6 } from "fs";
 import { isAbsolute as isAbsolute12, join as join36, resolve as resolve14 } from "path";
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -30796,7 +30799,7 @@ function mulberry32(seed) {
 }
 function buildWorklist(runDir, maxVerify = CAPS.maxVerify) {
   const cfg = readJson(join36(runDir, "eval.config.json"));
-  const doc = readJson(join36(runDir, "findings.json"));
+  const doc = readFindings(runDir);
   const findings = (doc.findings ?? []).filter((f) => f.status !== "dismissed").sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
   const pairs = [];
   let beyondCap = 0;
@@ -30815,6 +30818,33 @@ function buildWorklist(runDir, maxVerify = CAPS.maxVerify) {
   }
   return { run: runDir, pairs, ...beyondCap ? { beyondCap } : {} };
 }
+var pairKey = (v) => `${v.claimId}\u241F${v.evidenceRef ?? ""}`;
+function ungradedPairs(runDir, verdicts) {
+  const all = buildWorklist(runDir, Number.POSITIVE_INFINITY).pairs;
+  const refs = /* @__PURE__ */ new Map();
+  for (const p of all) refs.set(p.claimId, (refs.get(p.claimId) ?? /* @__PURE__ */ new Set()).add(p.evidenceRef));
+  const rows = new Map((verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict)).map((v) => [pairKey(v), v]));
+  const ungraded = (p) => {
+    const row = rows.get(pairKey(p)) ?? (refs.get(p.claimId)?.size === 1 ? rows.get(pairKey({ claimId: p.claimId })) : void 0);
+    return !row || row.gradedClaim !== void 0 && row.gradedClaim !== p.claim;
+  };
+  return { required: all.slice(0, CAPS.maxVerify).filter(ungraded), beyondCap: all.slice(CAPS.maxVerify).filter(ungraded), total: all.length };
+}
+function setFilledAside(path) {
+  if (!exists(path)) return void 0;
+  let filled = true;
+  try {
+    const data = readJson(path);
+    filled = (Array.isArray(data) ? data : data.pairs ?? []).some((p) => p?.verdict);
+  } catch {
+  }
+  if (!filled) return void 0;
+  let n = 1;
+  const saved = () => path.replace(/\.json$/, `.saved-${n}.json`);
+  while (exists(saved())) n++;
+  renameSync6(path, saved());
+  return saved();
+}
 function runVerify(runDir, opts = {}) {
   if (opts.shard !== void 0 && !opts.shards) throw new Error("--shard requires --shards <n> (a shard index alone would overwrite the full worklist)");
   if (opts.shards !== void 0 && opts.shard === void 0) throw new Error("--shards requires --shard <i> (which slice should this skeptic grade?)");
@@ -30831,10 +30861,13 @@ function runVerify(runDir, opts = {}) {
     planted = h.planted;
   }
   const out2 = { run: runDir, pairs };
-  writeJson(join36(runDir, sh2 ? `VERIFY.todo.${opts.shard}.json` : "VERIFY.todo.json"), out2);
+  const todoPath = join36(runDir, sh2 ? `VERIFY.todo.${opts.shard}.json` : "VERIFY.todo.json");
+  const saved = setFilledAside(todoPath);
+  writeJson(todoPath, out2);
   writeText(join36(runDir, sh2 ? `VERIFY.${opts.shard}.md` : "VERIFY.md"), renderWorklistMd(out2));
   if (planted !== void 0) out2.planted = planted;
   if (full.beyondCap) out2.beyondCap = full.beyondCap;
+  if (saved) out2.saved = saved;
   return out2;
 }
 function plantHoneypots(runDir, pairs, n, shard) {
@@ -30944,6 +30977,7 @@ function loadVerdicts(runDir, spec) {
   const merged = /* @__PURE__ */ new Map();
   const ignored = [];
   const overridden = [];
+  const blank2 = [];
   for (const f of files) {
     const p = exists(f) ? f : isAbsolute12(f) ? f : resolve14(runDir, f);
     if (!exists(p)) throw new Error(`verdicts file not found: ${p} \u2014 pass the filled VERIFY.todo.json or a {"pairs":[...]} file`);
@@ -30957,25 +30991,33 @@ function loadVerdicts(runDir, spec) {
     for (const v of items) {
       const at = { claimId: v.claimId, ...v.evidenceRef ? { evidenceRef: v.evidenceRef } : {} };
       if (!VALID_VERDICTS.includes(v.verdict)) {
+        blank2.push(v.claimId);
         if (v.verdict) ignored.push({ ...at, verdict: String(v.verdict) });
         continue;
       }
-      const k = `${v.claimId}\u241F${v.evidenceRef ?? ""}`;
+      const k = pairKey(v);
       const before = merged.get(k);
       if (before && before.verdict !== v.verdict) overridden.push({ ...at, from: before.verdict, to: v.verdict });
       merged.set(k, v);
     }
   }
-  return { verdicts: [...merged.values()], ignored, overridden };
+  return { verdicts: [...merged.values()], ignored, overridden, blank: blank2 };
 }
 function applyVerdicts(runDir, spec) {
-  const doc = readJson(join36(runDir, "findings.json"));
-  const { verdicts: all, ignored, overridden } = loadVerdicts(runDir, spec);
+  const doc = readFindings(runDir);
+  const { verdicts: all, ignored, overridden, blank: blank2 } = loadVerdicts(runDir, spec);
   const trapIds = loadHoneypotIds(runDir);
+  const statements = new Map(doc.findings.map((f) => [f.id, f.statement]));
   const result = reduceVerdicts(
-    all.filter((v) => !trapIds.has(v.claimId)),
-    doc.findings ?? []
+    all.filter((v) => !trapIds.has(v.claimId)).map((v) => ({ ...v, gradedClaim: statements.get(v.claimId) })),
+    doc.findings
   );
+  const ungraded = ungradedPairs(runDir, result.verdicts).required;
+  if (ungraded.length) {
+    result.ok = false;
+    result.ungraded = ungraded.map((p) => ({ claimId: p.claimId, evidenceRef: p.evidenceRef }));
+    result.unadjudicated = [.../* @__PURE__ */ new Set([...result.unadjudicated, ...ungraded.map((p) => p.claimId)])];
+  }
   if (ignored.length) result.ignored = ignored;
   if (overridden.length) result.overridden = overridden;
   if (trapIds.size) {
@@ -30984,7 +31026,9 @@ function applyVerdicts(runDir, spec) {
     const caught = new Set(graded.filter((v) => v.verdict === "refuted" || v.verdict === "unsupported").map((v) => v.claimId));
     for (const id of failed2) caught.delete(id);
     result.honeypots = { planted: trapIds.size, caught: caught.size, failed: failed2 };
-    if (failed2.length) result.ok = false;
+    const untouched = [...new Set(blank2)].filter((id) => trapIds.has(id) && !graded.some((v) => v.claimId === id));
+    if (untouched.length) result.honeypots.ungraded = untouched;
+    if (failed2.length || untouched.length) result.ok = false;
   }
   writeJson(join36(runDir, "VERIFY.json"), result);
   return result;
@@ -30995,12 +31039,16 @@ function formatVerifyReport(r) {
     `${head}  ${r.adjudicated} adjudicated \xB7 ${r.supported} supported \xB7 ${r.partial} partial \xB7 ${r.refuted} refuted \xB7 ${r.unsupported} unsupported`,
     ...r.honeypots ? [`  honeypots: ${r.honeypots.caught}/${r.honeypots.planted} caught`] : [],
     ...(r.honeypots?.failed ?? []).map((f) => `  \u2717 honeypot ${f} graded supported \u2014 the skeptic is rubber-stamping; re-verify with a fresh skeptic`),
+    ...(r.honeypots?.ungraded ?? []).map((f) => `  ! ${f} is a pair of the worklist and still has no verdict`),
     ...r.failures.map((f) => `  \u2717 ${f} not supported by its evidence`),
     ...(r.ignored ?? []).map(
       (v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: "${v.verdict}" is not a verdict (supported|partial|refuted|unsupported) \u2014 ignored`
     ),
     ...(r.overridden ?? []).map((v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: ${v.from} replaced by ${v.to} from a later file`),
-    ...r.unadjudicated.map((f) => `  ! ${f} still unadjudicated`)
+    ...r.unadjudicated.map((f) => {
+      const refs = (r.ungraded ?? []).filter((p) => p.claimId === f).map((p) => p.evidenceRef);
+      return `  ! ${f} still unadjudicated${refs.length ? ` \u2014 no verdict @ ${refs.join(", ")}` : ""}`;
+    })
   ].join("\n");
 }
 
@@ -31100,7 +31148,8 @@ function checkRun(runDir, opts = {}) {
   if (exists(backlogPath)) {
     try {
       const bl = readJson(backlogPath);
-      for (const t of bl.tasks ?? []) {
+      if (!Array.isArray(bl?.tasks)) errors.push('BACKLOG.json has no "tasks" array \u2014 run `backlog --run <run> --tdd` again');
+      for (const t of bl?.tasks ?? []) {
         const f = findings.find((x) => x.id === t.findingId);
         if (!f) errors.push(`BACKLOG ${t.id} references ${t.findingId} which is not a finding`);
         else if (f.status === "dismissed") errors.push(`BACKLOG ${t.id} references dismissed finding ${t.findingId}`);
@@ -31123,6 +31172,15 @@ function checkRun(runDir, opts = {}) {
         const v = readJson(verifyPath);
         const reReduced = reduceVerdicts(v.verdicts ?? [], findings);
         if (!v.adjudicated && liveFindings.length > 0) errors.push("--require-verify: VERIFY.json has no adjudicated verdicts");
+        if (!opts.semantic) {
+          for (const fid of /* @__PURE__ */ new Set([...v.failures ?? [], ...reReduced.failures]))
+            if (liveFindings.some((f) => f.id === fid))
+              errors.push(`--require-verify: ${fid} was refuted/unsupported by verification \u2014 dismiss it or fix the claim`);
+        }
+        if (v.honeypots?.ungraded?.length)
+          errors.push(
+            `--require-verify: ${v.honeypots.ungraded.length} pair(s) of the worklist were never graded (${v.honeypots.ungraded.join(", ")}) \u2014 grade every row, then \`verify --apply\` again`
+          );
         if (v.honeypots?.failed?.length)
           errors.push(
             `--require-verify: ${v.honeypots.failed.length} honeypot(s) graded supported (${v.honeypots.failed.join(", ")}) \u2014 the skeptic rubber-stamped; re-verify with a fresh skeptic`
@@ -31133,30 +31191,13 @@ function checkRun(runDir, opts = {}) {
           return f && f.status !== "dismissed";
         });
         if (pending.length) errors.push(`--require-verify: ${pending.length} finding(s) still unadjudicated (${pending.join(", ")}) \u2014 grade every verify pair`);
-        let expectedPairs = [];
-        let beyondCap = [];
-        try {
-          const all = buildWorklist(runDir, Number.POSITIVE_INFINITY).pairs;
-          expectedPairs = all.slice(0, CAPS.maxVerify);
-          beyondCap = all.slice(CAPS.maxVerify);
-        } catch {
-          expectedPairs = [];
-        }
-        const pairKeys = /* @__PURE__ */ new Set();
-        const findingLevel = /* @__PURE__ */ new Set();
-        for (const vr of v.verdicts ?? []) {
-          if (!vr || !VALID_VERDICTS.includes(vr.verdict)) continue;
-          if (vr.evidenceRef) pairKeys.add(`${vr.claimId}\u241F${vr.evidenceRef}`);
-          else findingLevel.add(vr.claimId);
-        }
-        const ungraded = (p) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}\u241F${p.evidenceRef}`);
-        const uncovered = expectedPairs.filter(ungraded);
+        const { required: uncovered, beyondCap, total } = ungradedPairs(runDir, v.verdicts ?? []);
         const pendingBeyondCap = beyondCap.filter((p) => pending.includes(p.claimId)).length;
         if (pendingBeyondCap)
           errors.push(
-            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap \u2014 re-run \`verify --max-verify ${expectedPairs.length + beyondCap.length}\` to grade them too`
+            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap \u2014 re-run \`verify --max-verify ${total}\` to grade them too`
           );
-        const ungradedBeyondCap = beyondCap.filter((p) => ungraded(p) && !pending.includes(p.claimId)).length;
+        const ungradedBeyondCap = beyondCap.filter((p) => !pending.includes(p.claimId)).length;
         if (ungradedBeyondCap)
           warnings.push(
             `${ungradedBeyondCap} cited pair(s) beyond the ${CAPS.maxVerify}-pair cap carry no verdict \u2014 this gate does not require one; report them as unverified or re-run verify with a higher --max-verify`
@@ -31166,11 +31207,11 @@ function checkRun(runDir, opts = {}) {
           errors.push(
             `--require-verify: ${uncovered.length} cited (finding \xD7 evidence) pair(s) have no verdict (${uncovered.slice(0, 6).map((p) => `${p.claimId} @ ${p.evidenceRef}`).join(
               ", "
-            )}${uncovered.length > 6 ? ", \u2026" : ""}) \u2014 a per-finding grade cannot stand in for a per-pair one; re-run \`verify\` + \`verify --apply\` so every cited evidence ref is adjudicated (findings: ${claims.join(", ")})`
+            )}${uncovered.length > 6 ? ", \u2026" : ""}) \u2014 a per-finding grade cannot stand in for a per-pair one, nor an old grade for an edited claim; re-run \`verify\` + \`verify --apply\` so every cited evidence ref is adjudicated (findings: ${claims.join(", ")})`
           );
         }
-      } catch {
-        errors.push("--require-verify: VERIFY.json is not valid JSON");
+      } catch (e) {
+        errors.push(`--require-verify: VERIFY.json could not be checked against the findings \u2014 ${e.message}`);
       }
     }
   }
@@ -31207,7 +31248,7 @@ function checkRun(runDir, opts = {}) {
         execFileSync3("git", ["-C", targetAbs, "diff", "--name-only", sinceRef], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((l) => l.trim()).filter(Boolean)
       );
     } catch {
-      warnings.push(`diff scope: could not resolve ${sinceRef} in the target \u2014 out-of-scope findings not checked`);
+      (opts.strictScope ? errors : warnings).push(`diff scope: could not resolve ${sinceRef} in the target \u2014 out-of-scope findings not checked`);
     }
     if (changed) {
       for (const f of findings) {
@@ -31252,7 +31293,8 @@ function checkRun(runDir, opts = {}) {
     if (!exists(summaryPath) || !/budget/i.test(readText(summaryPath)))
       warnings.push("runs/budget.md records coverage cuts but SUMMARY.md does not mention them \u2014 report every cut in the summary");
   }
-  if (!cfg.provenance) warnings.push("legacy run (pre-protocol) \u2014 no provenance recorded; re-init to stamp engine/protocol/rubric versions");
+  if (!cfg.provenance)
+    warnings.push("legacy run (pre-protocol) \u2014 no provenance recorded; a new `init` in a fresh --out stamps engine/protocol/rubric versions");
   const stampedHash = cfg.provenance?.dimensionsHash;
   if (stampedHash) {
     const currentHash = dimensionsHash(cfg.dimensions ?? []);
@@ -31764,7 +31806,7 @@ function buildSarif(cfg, doc, runDir) {
 }
 function writeSarif(runDir, out2) {
   const cfg = readJson(join40(runDir, "eval.config.json"));
-  const doc = readJson(join40(runDir, "findings.json"));
+  const doc = readFindings(runDir);
   const p = join40(out2 ?? runDir, "eval.sarif");
   writeJson(p, buildSarif(cfg, doc, runDir));
   return p;
@@ -32782,8 +32824,10 @@ function computeScore(cfg, judges, doc, opts = {}) {
   const authors = judges.map((j) => j.author).filter((a) => typeof a === "string" && a.length > 0);
   const judgesIndependent = judges.length > 1 && authors.length === judges.length ? new Set(authors).size > 1 : void 0;
   const expected = cfg.panel?.length;
-  const missingJudges = expected !== void 0 && judges.length > 0 ? Math.max(0, expected - judges.length) : 0;
-  const panelVeto = missingJudges > 0 && !opts.panelCutRecorded;
+  const lenses = new Set(judges.map((j, i2) => typeof j.lens === "string" && j.lens.trim().toLowerCase() || i2)).size;
+  const missingFrom = (planned) => planned !== void 0 && judges.length > 0 ? Math.max(0, planned - lenses) : 0;
+  const missingJudges = missingFrom(expected);
+  const panelVeto = missingFrom(expected !== void 0 && opts.panelCut !== void 0 ? Math.min(expected, opts.panelCut) : expected) > 0;
   const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto && !panelVeto;
   const meetsExpectations = meetsBase && overall >= bar;
   const overallWith = (dimId, delta) => {
@@ -32793,7 +32837,7 @@ function computeScore(cfg, judges, doc, opts = {}) {
   };
   const flips = dimensions.filter((d) => [0.05, -0.05].some((delta) => (meetsBase && overallWith(d.id, delta) >= bar) !== meetsExpectations)).map((d) => d.id);
   const sensitivity = { robust: flips.length === 0, flips };
-  const reason = liveP0 ? "an unresolved P0 finding caps meets-expectations at false" : judgeSaysNo ? "a judge ruled it does not meet expectations" : calibrationVeto ? "no judge passed calibration on the golden fixture \u2014 an uncalibrated panel cannot green-light the verdict" : panelVeto ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl \u2014 dispatch the missing judge(s), or record the cut in runs/budget.md` : overall < bar ? `weighted score ${overall} is below the ${bar} bar` : `no P0, judges agree, score ${overall} >= ${bar}`;
+  const reason = liveP0 ? "an unresolved P0 finding caps meets-expectations at false" : judgeSaysNo ? "a judge ruled it does not meet expectations" : calibrationVeto ? "no judge passed calibration on the golden fixture \u2014 an uncalibrated panel cannot green-light the verdict" : panelVeto ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl (one lens = one judge) \u2014 dispatch the missing judge(s), or record the cut in runs/budget.md as "judges: ${expected} lenses -> <kept>"` : overall < bar ? `weighted score ${overall} is below the ${bar} bar` : `no P0, judges agree, score ${overall} >= ${bar}`;
   return {
     overall,
     maxScore: 100,
@@ -32809,15 +32853,21 @@ function computeScore(cfg, judges, doc, opts = {}) {
     ...judgesIndependent !== void 0 ? { judgesIndependent } : {}
   };
 }
-function readFindings2(runDir) {
-  const p = join48(runDir, "findings.json");
-  if (!exists(p)) throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
-  const doc = readJson(p);
-  if (!Array.isArray(doc?.findings)) throw new Error('findings.json has no "findings" array \u2014 run `check --run <run>` and repair it before scoring');
+var JUDGE_CUT_RE = /\bjudges?\b.*?(?:->|→)\s*(\d+)/i;
+function recordedPanel(runDir) {
+  const p = join48(runDir, "runs", "budget.md");
+  if (!exists(p)) return void 0;
+  const kept = readText(p).split("\n").map((l) => JUDGE_CUT_RE.exec(l)?.[1]).filter((n) => n !== void 0).map(Number);
+  return kept.length ? Math.min(...kept) : void 0;
+}
+function readRatedFindings(runDir) {
+  if (!exists(join48(runDir, "findings.json")))
+    throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
+  const doc = readFindings(runDir);
   for (const f of doc.findings)
     if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
       throw new Error(
-        `findings.json: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it before scoring`
+        `${join48(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it first`
       );
   return doc;
 }
@@ -32825,9 +32875,8 @@ function scoreRun(runDir) {
   const cfg = readJson(join48(runDir, "eval.config.json"));
   const judges = readJudges(runDir);
   if (!judges.length) throw new Error("no judge verdicts in judges.jsonl \u2014 the Judge phase has not run; dispatch judges (agents/judge.md) first");
-  const doc = readFindings2(runDir);
-  const budget = join48(runDir, "runs", "budget.md");
-  const sc = computeScore(cfg, judges, doc, { panelCutRecorded: exists(budget) && /judge/i.test(readText(budget)) });
+  const doc = readRatedFindings(runDir);
+  const sc = computeScore(cfg, judges, doc, { panelCut: recordedPanel(runDir) });
   if (cfg.provenance) sc.provenance = cfg.provenance;
   if (cfg.oneshot) sc.oneshot = true;
   sc.scoredAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -32838,7 +32887,7 @@ function appendHistory(runDir, file) {
   const scPath = join48(runDir, "scorecard.json");
   if (!exists(scPath)) throw new Error("no scorecard.json \u2014 run `score --run <run>` first, then --history");
   const sc = readJson(scPath);
-  const doc = exists(join48(runDir, "findings.json")) ? readJson(join48(runDir, "findings.json")) : { findings: [] };
+  const doc = readFindings(runDir);
   const live = (doc.findings ?? []).filter((f) => f.status !== "dismissed");
   const commit = sc.provenance?.targetGit?.commit;
   const protocol = sc.provenance?.protocolVersion;
@@ -33076,7 +33125,7 @@ function parse(argv) {
     else if (a.startsWith("--")) {
       if (VALUE_FLAGS2.has(a)) {
         const next = argv[++i2];
-        if (next === void 0 || next.startsWith("--")) throw new Error(`${a} needs a value`);
+        if (next === void 0 || !next.trim() || next.startsWith("--")) throw new Error(`${a} needs a value`);
         args2[a.slice(2)] = next;
       } else if (OPTIONAL_VALUE_FLAGS.has(a)) {
         const next = argv[i2 + 1];
@@ -33316,16 +33365,11 @@ function handleCompare(args2, run2) {
 }
 function handleHistory(run2) {
   const target = targetOf(run2);
-  const file = join50(run2, "..", "evals", "history.jsonl");
-  if (!existsSync15(file)) return { run: run2, target, entries: [], note: "No history recorded yet \u2014 it accrues one line per scored run." };
-  const entries = readFileSync24(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => {
-    try {
-      return JSON.parse(l);
-    } catch {
-      return null;
-    }
-  }).filter(Boolean);
-  return { run: run2, target, entries };
+  const file = defaultLedgerPath(run2);
+  if (!existsSync15(file)) return { run: run2, target, entries: [], note: `No history recorded yet at ${file} \u2014 \`score --history\` adds one line per scored run.` };
+  const corrupt = [];
+  const entries = readHistory2(file, corrupt);
+  return { run: run2, target, entries, ...corrupt.length ? { unreadable_lines: corrupt } : {} };
 }
 function handleVerifyFix(args2, run2) {
   const task = requiredStr(args2, "task", "the fix task id (e.g. FIX-003).");
@@ -34264,6 +34308,7 @@ Commands:
   init     --target <path> --out <run> [--kind skill|codebase] [--category <c>] [--mode audit|improve|deep] [--bar <n>] [--since <ref>]
              [--scope <glob[,glob]>] [--no-gitignore]
              Scaffold an eval run: detect the target, write eval.config.json + starter dimensions + provenance.
+             Refuses an --out that already holds findings or verdicts.
              --bar calibrates the meets-expectations threshold (default 80); the applied bar is recorded in the scorecard.
              --since <git-ref> diff-scopes the eval (PR gating): contracts target the changed set; check warns on out-of-scope findings.
              --scope file-scopes the eval to target-relative globs (e.g. a m\xE9tier eval: --category m\xE9tier --scope "src/domain/**");
@@ -34284,7 +34329,8 @@ Commands:
              Emit BRAINSTORM.todo.md (divergent lenses); --rank folds opportunities.json into findings.json (--check gates them).
   compare  --run <new> --base <old> [--json] [--gate]
              Diff two eval runs -> COMPARE.md (score delta, resolved/introduced/retitled findings).
-             --json prints the result; --gate exits 1 when the score dropped, a new P0 defect appeared, or either run has no findings.json or scorecard.json.
+             --json prints the result; --gate exits 1 when the score dropped, a new P0 defect appeared, a known finding got a worse severity,
+             the verdict was lost, or either run has no findings.json or scorecard.json. A broken record exits 2.
   check    --run <run> [--semantic] [--require-verify] [--strict] [--strict-scope] [--min-findings n] [--coverage-min f] [--json]
              Grounding gate: every finding must resolve to a real file:line in the target (or a run: artifact).
              A file-scoped run (init --scope) also fails findings cited only outside the scope (tag scope-exempt to downgrade to a warning).
@@ -34296,7 +34342,8 @@ Commands:
              --honeypots plants n trap pairs (ground truth in VERIFY.honeypots.json \u2014 never show it to skeptics);
              a trap graded supported OR partial fails --apply and blocks check --require-verify.
              Worklist mode always exits 0; only --apply can fail: on a refuted or unsupported finding, a trap graded
-             supported, or a finding still without a verdict (INCOMPLETE).
+             supported, or a cited pair still without a verdict (INCOMPLETE).
+             A worklist that already carries verdicts is moved to VERIFY.todo.saved-<n>.json, never overwritten.
   backlog  --run <run> [--tdd] [--out <dir>]
              Emit BACKLOG.json + REMEDIATION.md from confirmed findings; --tdd also writes fixes/FIX-*.md cards.
   fix      --run <run> [--task FIX-XXX] [--workflow]
@@ -34312,7 +34359,7 @@ Commands:
   score    --run <run> [--json] [--history [file]]
              Reduce judges.jsonl + config dimensions to a weighted scorecard.json (0-100 + meets-expectations).
              Exits 2 without judges.jsonl or a readable findings.json. A planned judge that left no verdict keeps
-             meets-expectations false unless runs/budget.md records the cut.
+             meets-expectations false unless runs/budget.md records the cut ("judges: 3 lenses -> 2" excuses one).
              --history appends a one-line ledger entry; the default file is evals/history.jsonl anchored to the
              TARGET repo's git root (stable across cwds), or under the cwd when the target is not a git repo.
   history  [--run <run>] [--file <f>] [<path>] [--json]
@@ -34320,6 +34367,7 @@ Commands:
              Ledger resolution: an explicit <path>/--file, else the --run target-anchored default; --json emits the raw array.
   rejudge  --run <run> --out <run2>
              Reuse a completed run's artifacts with a FRESH judge panel (test-retest verdict stability).
+             Refuses an --out that already holds a run.
              Dispatch <run2>/agents/judge.md (optional, Claude Code: rejudge.workflow.mjs), then score --run <run2> and compare --run <run2> --base <run>.
   render   --run <run> [--out <dir>] [--no-html] [--no-md] [--sarif]
              Self-contained dashboard (index.html + index.md), including the verdict when scorecard.json exists.
@@ -34528,6 +34576,7 @@ function cmdVerify(args2) {
     const planted = todo.planted ?? 0;
     const hp = honeypots ? ` (incl. ${planted} honeypot(s))` : "";
     console.log(`ultraeval verify: ${todo.pairs.length} pair(s)${hp} -> ${run2}/${todoName} (fill verdicts, then --apply <file>)`);
+    if (todo.saved) console.log(`  ! the verdicts already written there were kept in ${todo.saved}`);
     if (todo.beyondCap)
       console.log(`  ! ${todo.beyondCap} more cited pair(s) lie beyond the cap and will not be graded \u2014 raise --max-verify, or report them as unverified`);
     if (honeypots && planted < honeypots)

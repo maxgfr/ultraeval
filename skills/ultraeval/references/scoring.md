@@ -28,7 +28,8 @@ and agreement then only means self-consistency. Alone, judge anyway and say it.
 1. a live P0 defect;
 2. one judge says no;
 3. no judge passed calibration;
-4. a planned judge left no line (`2 of 3 judges`), unless `runs/budget.md` records the cut;
+4. a planned judge left no line (`2 of 3 judges`; one lens is one judge, however many lines), unless
+   `runs/budget.md` records the cut as `judges: 3 lenses -> 2`: it excuses that number, no more;
 5. the score is under the run's bar (80, or `init --bar`).
 
 It exits 2 without `judges.jsonl`, or when `findings.json` is absent, unreadable or has an unknown
@@ -45,9 +46,10 @@ judge).
 - `compare --run <new> --base <old>` writes `COMPARE.md`: score change, findings resolved, introduced,
   retitled. It warns when protocol, rubric, dimensions, weights, bar or scope differ: the change then
   means nothing.
-- `--gate` exits 1 when the score dropped, a P0 appeared, one of the runs has no findings or no
-  scorecard, or a one-shot run is compared with a full one.
-- `rejudge --run <RUN> --out <RUN2>`, a fresh panel, `score`, then `compare`: on the same commit the
+- `--gate` exits 1 when the score dropped, a P0 appeared, a finding both runs have got a worse
+  severity, the verdict was lost under the same bar, one of the runs has no findings or no scorecard,
+  or a one-shot run is compared with a full one. A broken `findings.json` or `scorecard.json` exits 2.
+- `rejudge --run <RUN> --out <RUN2>` (a new folder), a fresh panel, `score`, then `compare`: on the same commit the
   difference is judge noise. A change in the target smaller than that is not a change.
 
 A one-shot run is scored by one self-judge at most: always "indicative".
