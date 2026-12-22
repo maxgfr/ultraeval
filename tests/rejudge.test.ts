@@ -66,6 +66,32 @@ describe("rejudge — test-retest verdict stability scaffolding", () => {
     expect(() => rejudgeRun(root, join(root, "out"), "/abs/engine.mjs")).toThrow(/eval\.config\.json/);
   });
 
+  it("refuses an --out that already holds a run, and leaves it as it was", () => {
+    const run = scaffold();
+    const other = scaffold();
+    writeFileSync(join(other, "findings.json"), JSON.stringify({ findings: [{ id: "F7" }] }));
+    writeFileSync(join(other, "scorecard.json"), '{"overall":91}');
+    const before = ["findings.json", "judges.jsonl", "scorecard.json"].map((f) => readFileSync(join(other, f), "utf8"));
+    expect(() => rejudgeRun(run, other, "/abs/engine.mjs")).toThrow(/already holds a run/);
+    expect(() => rejudgeRun(run, run, "/abs/engine.mjs")).toThrow(/already holds a run/);
+    expect(["findings.json", "judges.jsonl", "scorecard.json"].map((f) => readFileSync(join(other, f), "utf8"))).toEqual(before);
+    // A leftover scorecard alone would pass for the new panel's.
+    const stale = mkdtempSync(join(tmpdir(), "ue-rejudge-"));
+    tmps.push(stale);
+    writeFileSync(join(stale, "scorecard.json"), "{}");
+    expect(() => rejudgeRun(run, stale, "/abs/engine.mjs")).toThrow(/scorecard\.json/);
+  });
+
+  it("does not carry the earlier panel's judge cut over to the fresh one", () => {
+    const run = scaffold();
+    writeFileSync(join(run, "runs", "budget.md"), "# Budget coverage cuts\n- research: 5 per-dimension agents -> 1 grouped agent\n- judges: 3 lenses -> 2\n");
+    const out = join(run, "..", "rejudge");
+    rejudgeRun(run, out, "/abs/engine.mjs");
+    const budget = readFileSync(join(out, "runs", "budget.md"), "utf8");
+    expect(budget).toMatch(/research: 5/);
+    expect(budget).not.toMatch(/judges/);
+  });
+
   it("generates a loadable workflow that panels 3 judge lenses then scores", async () => {
     const run = scaffold();
     const out = join(run, "..", "rejudge");

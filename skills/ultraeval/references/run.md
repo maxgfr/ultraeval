@@ -43,8 +43,8 @@ the filled files with `--apply a,b,c`.
 ## Budget
 
 Research and judging cost the most. To spend less: `--scope`, `--since`, group the research, or
-`oneshot` if the user accepts an indicative verdict. Write each cut in `runs/budget.md` (one bullet;
-name the judges you dropped) and in `SUMMARY.md`: `check` warns when the summary is silent.
+`oneshot` if the user accepts an indicative verdict. Write each cut in `runs/budget.md` (one bullet
+each; for judges exactly `- judges: 3 lenses -> 2`, the number kept) and in `SUMMARY.md`: `check` warns when the summary is silent.
 
 `rejudge --run <RUN> --out <RUN2>` keeps the evidence and asks for a new panel only.
 

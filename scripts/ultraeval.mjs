@@ -32534,210 +32534,15 @@ function formatVerifyFix(r) {
 }
 
 // src/rejudge.ts
-import { cpSync, mkdirSync as mkdirSync6 } from "fs";
-import { join as join46 } from "path";
-var COPY_FILES = ["eval.config.json", "dimensions.json", "findings.json", "RESULTS.md", "SUMMARY.md", "TEST-PLAN.md", "VERIFY.json"];
-var COPY_DIRS = ["research", "runs"];
-function rejudgeRun(runDir, outDir, engineAbs) {
-  if (!exists(join46(runDir, "eval.config.json"))) throw new Error(`refusing to rejudge ${runDir}: not an ultraeval run (no eval.config.json)`);
-  const cfg = readJson(join46(runDir, "eval.config.json"));
-  mkdirSync6(outDir, { recursive: true });
-  const copied = [];
-  for (const f of COPY_FILES) {
-    if (!exists(join46(runDir, f))) continue;
-    cpSync(join46(runDir, f), join46(outDir, f));
-    copied.push(f);
-  }
-  for (const d of COPY_DIRS) {
-    if (!exists(join46(runDir, d))) continue;
-    cpSync(join46(runDir, d), join46(outDir, d), { recursive: true });
-    copied.push(`${d}/`);
-  }
-  writeJson(join46(outDir, "eval.config.json"), { ...cfg, panel: [...JUDGE_LENSES] });
-  writeText(join46(outDir, "judges.jsonl"), "");
-  writeText(join46(outDir, "agents", "judge.md"), agentContracts(cfg, outDir, engineAbs).judge);
-  writeText(join46(outDir, "rejudge.workflow.mjs"), rejudgeWorkflow(cfg, outDir, engineAbs, runDir));
-  return copied;
-}
-function rejudgeWorkflow(cfg, outAbs, engineAbs, baseAbs) {
-  const meta = {
-    name: "ultraeval-rejudge",
-    description: `Re-judge ${cfg.targetAbs} from reused artifacts (test-retest verdict stability)`,
-    phases: [{ title: "Judge" }, { title: "Score" }]
-  };
-  return [
-    `export const meta = ${JSON.stringify(meta)}`,
-    ``,
-    `// Constants for THIS rejudge (injected by \`ultraeval rejudge\`).`,
-    `const ENGINE = ${JSON.stringify(engineAbs)}`,
-    `const RUN = ${JSON.stringify(outAbs)}`,
-    `const BASE = ${JSON.stringify(baseAbs)}`,
-    `const AGENTS = RUN + '/agents'`,
-    ``,
-    `// Parse-safe guard: under plain \`node\` the Workflow-harness globals are absent.`,
-    `if (typeof phase === 'undefined') {`,
-    `  console.error('rejudge.workflow.mjs is an optional Claude Code Workflow script, not a plain Node script \u2014 agent()/phase()/parallel()/log() come from the harness.')`,
-    `  console.error('Any host: dispatch a subagent per contract under ' + AGENTS + '/*.md (see references/scoring.md), then score and compare.')`,
-    `  console.error('Optional \u2014 Claude Code: launch it with Workflow({ scriptPath: ' + JSON.stringify(RUN + '/rejudge.workflow.mjs') + ' })')`,
-    `  process.exit(2)`,
-    `}`,
-    ``,
-    `function contract(name, extra) {`,
-    `  return 'Read and follow the dispatch contract at ' + AGENTS + '/' + name + '.md VERBATIM.\\n'`,
-    `    + 'Constants: ENGINE=' + ENGINE + '  RUN=' + RUN + '.\\n'`,
-    `    + 'Invoke the engine only by its ABSOLUTE path: node ' + ENGINE + ' <cmd>. Write every artifact under RUN. Do not stop early.'`,
-    `    + (extra ? '\\n' + extra : '')`,
-    `}`,
-    ``,
-    `log('ultraeval rejudge (test-retest) for ' + RUN)`,
-    ``,
-    `phase('Judge')`,
-    `const LENSES = ${JSON.stringify(JUDGE_LENSES)}`,
-    `const verdicts = await parallel(LENSES.map((lens, i) => () => agent(contract('judge', 'LENS=' + lens), { label: 'judge' + (i + 1), phase: 'Judge', agentType: 'general-purpose' })))`,
-    `const lost = LENSES.filter((_, i) => !verdicts || !verdicts[i])`,
-    `if (lost.length) log('judges that returned nothing (score refuses to green-light an incomplete panel): ' + lost.join(', '))`,
-    ``,
-    `phase('Score')`,
-    `await agent('Run \`node ' + ENGINE + ' score --run ' + RUN + '\` then \`node ' + ENGINE + ' compare --run ' + RUN + ' --base ' + BASE + '\`. Report the verdict, |\u0394overall| vs the base run and both agreement values (COMPARE.md prints a stability line at constant target commit).', { label: 'score', phase: 'Score', agentType: 'general-purpose' })`,
-    ``,
-    `log('rejudge complete \u2014 see ' + RUN + '/COMPARE.md')`,
-    ``
-  ].join("\n");
-}
-
-// src/render.ts
+import { cpSync, mkdirSync as mkdirSync7 } from "fs";
 import { join as join47 } from "path";
-function anchorFor(cfg, id) {
-  const d = (cfg.dimensions ?? []).find((x) => x.id === id);
-  return d?.anchors?.length ? d.anchors.map((a) => `${a.standard} \u2014 ${a.ref}`).join("; ") : "\u2014";
-}
-function load2(runDir) {
-  const cfg = readJson(join47(runDir, "eval.config.json"));
-  const doc = readJson(join47(runDir, "findings.json"));
-  const verify = exists(join47(runDir, "VERIFY.json")) ? readJson(join47(runDir, "VERIFY.json")) : null;
-  const backlog = exists(join47(runDir, "BACKLOG.json")) ? readJson(join47(runDir, "BACKLOG.json")) : null;
-  const scorecard = exists(join47(runDir, "scorecard.json")) ? readJson(join47(runDir, "scorecard.json")) : null;
-  return { cfg, doc, verify, backlog, scorecard };
-}
-function render(runDir, opts = {}) {
-  const { cfg, doc, verify, backlog, scorecard } = load2(runDir);
-  const out2 = opts.out ?? runDir;
-  const written = [];
-  if (opts.md !== false) {
-    const p = join47(out2, "index.md");
-    writeText(p, buildMd(cfg, doc, verify, backlog, scorecard));
-    written.push(p);
-  }
-  if (opts.html !== false) {
-    const p = join47(out2, "index.html");
-    writeText(p, buildHtml(cfg, doc, verify, backlog, scorecard));
-    written.push(p);
-  }
-  return written;
-}
-function counts(doc) {
-  const live = doc.findings.filter((f) => f.status !== "dismissed");
-  const defects = live.filter((f) => f.kind !== "opportunity");
-  const opps = live.filter((f) => f.kind === "opportunity");
-  const by = (s) => defects.filter((f) => f.severity === s).length;
-  return { total: defects.length, p0: by("P0"), p1: by("P1"), p2: by("P2"), opps: opps.length };
-}
-function opportunities(doc) {
-  return doc.findings.filter((f) => f.status !== "dismissed" && f.kind === "opportunity").sort((a, b) => opportunityValue(b.impact, b.effort) - opportunityValue(a.impact, a.effort));
-}
-function buildMd(cfg, doc, verify, backlog, scorecard) {
-  const c2 = counts(doc);
-  const rows = doc.findings.filter((f) => f.status !== "dismissed" && f.kind !== "opportunity").map((f) => `| ${f.id} | ${f.severity} | ${f.title.replace(/\|/g, "\\|")} | ${f.status} | ${(f.evidence ?? []).map((e) => `\`${e.ref}\``).join(" ")} |`).join("\n");
-  const prov = provLine(cfg.provenance);
-  const parts2 = [
-    `# Evaluation \u2014 ${cfg.target}`,
-    ``,
-    `> target \`${cfg.targetAbs}\` \xB7 ${cfg.kind} \xB7 ${cfg.category} \xB7 ${c2.total} findings (P0 ${c2.p0} \xB7 P1 ${c2.p1} \xB7 P2 ${c2.p2})${c2.opps ? ` \xB7 ${c2.opps} opportunities` : ""}`,
-    ...prov ? [`> ${prov}`] : [],
-    ``
-  ];
-  if (scorecard) {
-    parts2.push(
-      `## Verdict \u2014 ${scorecard.meetsExpectations ? "\u2705 MEETS" : "\u274C BELOW"} expectations \xB7 ${scorecard.overall}/100`,
-      ``,
-      `_${scorecard.reason} (${scorecard.judges} judge${scorecard.judges === 1 ? "" : "s"})_`,
-      ...scorecard.sensitivity ? [
-        ``,
-        scorecard.sensitivity.robust ? `_Weight sensitivity: verdict robust to \xB10.05 shifts._` : `_Weight sensitivity: verdict flips under a \xB10.05 shift of ${scorecard.sensitivity.flips.join(", ")}._`
-      ] : [],
-      ``,
-      `| dimension | score | weight | anchored to |`,
-      `|-----------|-------|--------|-------------|`,
-      ...scorecard.dimensions.map((d) => `| ${d.name} | ${d.score.toFixed(1)}/5 | ${d.weight} | ${anchorFor(cfg, d.id)} |`),
-      ``
-    );
-  }
-  parts2.push(`## Findings`, ``, `| id | sev | title | status | evidence |`, `|----|-----|-------|--------|----------|`, rows || `| \u2014 | \u2014 | none | \u2014 | \u2014 |`);
-  const opps = opportunities(doc);
-  if (opps.length)
-    parts2.push(
-      ``,
-      `## Opportunities (${opps.length}) \u2014 impact \xD7 effort`,
-      ``,
-      `| id | impact | effort | value | title |`,
-      `|----|--------|--------|-------|-------|`,
-      ...opps.map(
-        (f) => `| ${f.id} | ${f.impact ?? "?"} | ${f.effort ?? "?"} | ${opportunityValue(f.impact, f.effort).toFixed(2)} | ${f.title.replace(/\|/g, "\\|")} |`
-      ),
-      ``,
-      `Quick wins (value \u2265 2): ${opps.filter((f) => opportunityValue(f.impact, f.effort) >= 2).map((f) => f.id).join(", ") || "\u2014"}`
-    );
-  if (verify)
-    parts2.push(
-      ``,
-      `## Verification`,
-      ``,
-      `${verify.ok ? "\u2705" : "\u274C"} ${verify.adjudicated} adjudicated \xB7 ${verify.supported} supported \xB7 ${verify.refuted} refuted \xB7 ${verify.unsupported} unsupported${verify.failures.length ? ` \xB7 fails: ${verify.failures.join(", ")}` : ""}`
-    );
-  if (backlog)
-    parts2.push(
-      ``,
-      `## Fix backlog (${backlog.tasks.length})`,
-      ``,
-      backlog.tasks.map((t) => `- **${t.id}** (${t.priority}) ${t.title} \u2192 \`${t.red.testFile}\``).join("\n") || "- none"
-    );
-  return `${parts2.join("\n")}
-`;
-}
-var STYLE = `body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#111}
-h1{margin-bottom:.2rem}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.4rem .6rem;text-align:left;font-size:14px}
-.p0{color:#b00}.p1{color:#a60}.p2{color:#555}.meta{color:#666}code{background:#f4f4f4;padding:.05rem .3rem;border-radius:3px}
-@media(prefers-color-scheme:dark){body{background:#111;color:#eee}th,td{border-color:#333}code{background:#222}.meta{color:#999}}`;
-function buildHtml(cfg, doc, verify, backlog, scorecard) {
-  const c2 = counts(doc);
-  const verdict = scorecard ? `<h2>Verdict \u2014 ${scorecard.meetsExpectations ? "\u2705 MEETS" : "\u274C BELOW"} expectations \xB7 ${scorecard.overall}/100</h2><p class="meta">${esc(scorecard.reason)} (${scorecard.judges} judge${scorecard.judges === 1 ? "" : "s"})</p>${scorecard.sensitivity ? `<p class="meta">Weight sensitivity: ${scorecard.sensitivity.robust ? "verdict robust to \xB10.05 shifts" : `verdict flips under a \xB10.05 shift of ${esc(scorecard.sensitivity.flips.join(", "))}`}</p>` : ""}<table><tr><th>dimension</th><th>score</th><th>weight</th><th>anchored to</th></tr>${scorecard.dimensions.map((d) => `<tr><td>${esc(d.name)}</td><td>${d.score.toFixed(1)}/5</td><td>${d.weight}</td><td>${esc(anchorFor(cfg, d.id))}</td></tr>`).join("")}</table>` : "";
-  const rows = doc.findings.filter((f) => f.status !== "dismissed" && f.kind !== "opportunity").map(
-    (f) => `<tr><td>${f.id}</td><td class="${f.severity.toLowerCase()}">${f.severity}</td><td>${esc(f.title)}</td><td>${f.status}</td><td>${(f.evidence ?? []).map((e) => `<code>${esc(e.ref)}</code>`).join(" ")}</td></tr>`
-  ).join("");
-  const opps = opportunities(doc);
-  const oppsHtml = opps.length ? `<h2>Opportunities (${opps.length}) \u2014 impact \xD7 effort</h2><table><tr><th>id</th><th>impact</th><th>effort</th><th>value</th><th>title</th></tr>${opps.map((f) => `<tr><td>${f.id}</td><td>${f.impact ?? "?"}</td><td>${f.effort ?? "?"}</td><td>${opportunityValue(f.impact, f.effort).toFixed(2)}</td><td>${esc(f.title)}</td></tr>`).join("")}</table>` : "";
-  const bl = backlog ? `<h2>Fix backlog (${backlog.tasks.length})</h2><ul>${backlog.tasks.map((t) => `<li><b>${t.id}</b> (${t.priority}) ${esc(t.title)} \u2192 <code>${esc(t.red.testFile)}</code></li>`).join("")}</ul>` : "";
-  const vf = verify ? `<h2>Verification</h2><p>${verify.ok ? "\u2705" : "\u274C"} ${verify.adjudicated} adjudicated \xB7 ${verify.supported} supported \xB7 ${verify.refuted} refuted \xB7 ${verify.unsupported} unsupported${verify.failures.length ? ` \xB7 fails: ${esc(verify.failures.join(", "))}` : ""}</p>` : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ultraeval \u2014 ${esc(cfg.target)}</title><style>${STYLE}</style></head><body>
-<h1>Evaluation \u2014 ${esc(cfg.target)}</h1>
-<p class="meta"><code>${esc(cfg.targetAbs)}</code> \xB7 ${cfg.kind} \xB7 ${esc(cfg.category)} \xB7 ${c2.total} findings (P0 ${c2.p0} \xB7 P1 ${c2.p1} \xB7 P2 ${c2.p2})${c2.opps ? ` \xB7 ${c2.opps} opportunities` : ""}</p>
-${provLine(cfg.provenance) ? `<p class="meta">${esc(provLine(cfg.provenance))}</p>` : ""}
-${verdict}
-<h2>Findings</h2><table><tr><th>id</th><th>sev</th><th>title</th><th>status</th><th>evidence</th></tr>${rows}</table>
-${oppsHtml}
-${vf}${bl}</body></html>
-`;
-}
-function esc(s) {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
 
 // src/score.ts
 import { execFileSync as execFileSync4 } from "child_process";
-import { appendFileSync, mkdirSync as mkdirSync7 } from "fs";
-import { dirname as dirname11, join as join48 } from "path";
+import { appendFileSync, mkdirSync as mkdirSync6 } from "fs";
+import { dirname as dirname11, join as join46 } from "path";
 function readJudges(runDir) {
-  const p = join48(runDir, "judges.jsonl");
+  const p = join46(runDir, "judges.jsonl");
   if (!exists(p)) return [];
   const out2 = [];
   const lines = readText(p).split("\n");
@@ -32854,25 +32659,26 @@ function computeScore(cfg, judges, doc, opts = {}) {
   };
 }
 var JUDGE_CUT_RE = /\bjudges?\b.*?(?:->|→)\s*(\d+)/i;
+var isJudgeCut = (line2) => JUDGE_CUT_RE.test(line2);
 function recordedPanel(runDir) {
-  const p = join48(runDir, "runs", "budget.md");
+  const p = join46(runDir, "runs", "budget.md");
   if (!exists(p)) return void 0;
   const kept = readText(p).split("\n").map((l) => JUDGE_CUT_RE.exec(l)?.[1]).filter((n) => n !== void 0).map(Number);
   return kept.length ? Math.min(...kept) : void 0;
 }
 function readRatedFindings(runDir) {
-  if (!exists(join48(runDir, "findings.json")))
+  if (!exists(join46(runDir, "findings.json")))
     throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
   const doc = readFindings(runDir);
   for (const f of doc.findings)
     if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
       throw new Error(
-        `${join48(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it first`
+        `${join46(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it first`
       );
   return doc;
 }
 function scoreRun(runDir) {
-  const cfg = readJson(join48(runDir, "eval.config.json"));
+  const cfg = readJson(join46(runDir, "eval.config.json"));
   const judges = readJudges(runDir);
   if (!judges.length) throw new Error("no judge verdicts in judges.jsonl \u2014 the Judge phase has not run; dispatch judges (agents/judge.md) first");
   const doc = readRatedFindings(runDir);
@@ -32880,11 +32686,11 @@ function scoreRun(runDir) {
   if (cfg.provenance) sc.provenance = cfg.provenance;
   if (cfg.oneshot) sc.oneshot = true;
   sc.scoredAt = (/* @__PURE__ */ new Date()).toISOString();
-  writeJson(join48(runDir, "scorecard.json"), sc);
+  writeJson(join46(runDir, "scorecard.json"), sc);
   return sc;
 }
 function appendHistory(runDir, file) {
-  const scPath = join48(runDir, "scorecard.json");
+  const scPath = join46(runDir, "scorecard.json");
   if (!exists(scPath)) throw new Error("no scorecard.json \u2014 run `score --run <run>` first, then --history");
   const sc = readJson(scPath);
   const doc = readFindings(runDir);
@@ -32909,7 +32715,7 @@ function appendHistory(runDir, file) {
     ...rubric ? { rubric } : {},
     ...sc.oneshot ? { oneshot: true } : {}
   };
-  mkdirSync7(dirname11(file), { recursive: true });
+  mkdirSync6(dirname11(file), { recursive: true });
   appendFileSync(file, `${JSON.stringify(entry2)}
 `);
   return entry2;
@@ -32922,10 +32728,10 @@ function targetGitRoot(dir) {
   }
 }
 function defaultLedgerPath(runDir) {
-  const cfg = readJson(join48(runDir, "eval.config.json"));
+  const cfg = readJson(join46(runDir, "eval.config.json"));
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
   const base = targetGitRoot(targetAbs) ?? process.cwd();
-  return join48(base, "evals", "history.jsonl");
+  return join46(base, "evals", "history.jsonl");
 }
 function readHistory2(file, corrupt = []) {
   if (!exists(file)) return [];
@@ -32976,6 +32782,211 @@ function formatScore(sc) {
     lines.push(`  engine ${p.engineVersion} \xB7 protocol ${p.protocolVersion} \xB7 rubric ${p.rubricVersion}${sha2}`);
   }
   return lines.join("\n");
+}
+
+// src/rejudge.ts
+var COPY_FILES = ["eval.config.json", "dimensions.json", "findings.json", "RESULTS.md", "SUMMARY.md", "TEST-PLAN.md", "VERIFY.json"];
+var COPY_DIRS = ["research", "runs"];
+function rejudgeRun(runDir, outDir, engineAbs) {
+  if (!exists(join47(runDir, "eval.config.json"))) throw new Error(`refusing to rejudge ${runDir}: not an ultraeval run (no eval.config.json)`);
+  const cfg = readJson(join47(runDir, "eval.config.json"));
+  const held = [...COPY_FILES, ...COPY_DIRS, "judges.jsonl", "scorecard.json"].filter((f) => exists(join47(outDir, f)));
+  if (held.length) throw new Error(`refusing to rejudge into ${outDir}: it already holds a run (${held.join(", ")}) \u2014 give a new --out`);
+  mkdirSync7(outDir, { recursive: true });
+  const copied = [];
+  for (const f of COPY_FILES) {
+    if (!exists(join47(runDir, f))) continue;
+    cpSync(join47(runDir, f), join47(outDir, f));
+    copied.push(f);
+  }
+  for (const d of COPY_DIRS) {
+    if (!exists(join47(runDir, d))) continue;
+    cpSync(join47(runDir, d), join47(outDir, d), { recursive: true });
+    copied.push(`${d}/`);
+  }
+  const budget = join47(outDir, "runs", "budget.md");
+  if (exists(budget))
+    writeText(
+      budget,
+      readText(budget).split("\n").filter((l) => !isJudgeCut(l)).join("\n")
+    );
+  writeJson(join47(outDir, "eval.config.json"), { ...cfg, panel: [...JUDGE_LENSES] });
+  writeText(join47(outDir, "judges.jsonl"), "");
+  writeText(join47(outDir, "agents", "judge.md"), agentContracts(cfg, outDir, engineAbs).judge);
+  writeText(join47(outDir, "rejudge.workflow.mjs"), rejudgeWorkflow(cfg, outDir, engineAbs, runDir));
+  return copied;
+}
+function rejudgeWorkflow(cfg, outAbs, engineAbs, baseAbs) {
+  const meta = {
+    name: "ultraeval-rejudge",
+    description: `Re-judge ${cfg.targetAbs} from reused artifacts (test-retest verdict stability)`,
+    phases: [{ title: "Judge" }, { title: "Score" }]
+  };
+  return [
+    `export const meta = ${JSON.stringify(meta)}`,
+    ``,
+    `// Constants for THIS rejudge (injected by \`ultraeval rejudge\`).`,
+    `const ENGINE = ${JSON.stringify(engineAbs)}`,
+    `const RUN = ${JSON.stringify(outAbs)}`,
+    `const BASE = ${JSON.stringify(baseAbs)}`,
+    `const AGENTS = RUN + '/agents'`,
+    ``,
+    `// Parse-safe guard: under plain \`node\` the Workflow-harness globals are absent.`,
+    `if (typeof phase === 'undefined') {`,
+    `  console.error('rejudge.workflow.mjs is an optional Claude Code Workflow script, not a plain Node script \u2014 agent()/phase()/parallel()/log() come from the harness.')`,
+    `  console.error('Any host: dispatch a subagent per contract under ' + AGENTS + '/*.md (see references/scoring.md), then score and compare.')`,
+    `  console.error('Optional \u2014 Claude Code: launch it with Workflow({ scriptPath: ' + JSON.stringify(RUN + '/rejudge.workflow.mjs') + ' })')`,
+    `  process.exit(2)`,
+    `}`,
+    ``,
+    `function contract(name, extra) {`,
+    `  return 'Read and follow the dispatch contract at ' + AGENTS + '/' + name + '.md VERBATIM.\\n'`,
+    `    + 'Constants: ENGINE=' + ENGINE + '  RUN=' + RUN + '.\\n'`,
+    `    + 'Invoke the engine only by its ABSOLUTE path: node ' + ENGINE + ' <cmd>. Write every artifact under RUN. Do not stop early.'`,
+    `    + (extra ? '\\n' + extra : '')`,
+    `}`,
+    ``,
+    `log('ultraeval rejudge (test-retest) for ' + RUN)`,
+    ``,
+    `phase('Judge')`,
+    `const LENSES = ${JSON.stringify(JUDGE_LENSES)}`,
+    `const verdicts = await parallel(LENSES.map((lens, i) => () => agent(contract('judge', 'LENS=' + lens), { label: 'judge' + (i + 1), phase: 'Judge', agentType: 'general-purpose' })))`,
+    `const lost = LENSES.filter((_, i) => !verdicts || !verdicts[i])`,
+    `if (lost.length) log('judges that returned nothing (score refuses to green-light an incomplete panel): ' + lost.join(', '))`,
+    ``,
+    `phase('Score')`,
+    `await agent('Run \`node ' + ENGINE + ' score --run ' + RUN + '\` then \`node ' + ENGINE + ' compare --run ' + RUN + ' --base ' + BASE + '\`. Report the verdict, |\u0394overall| vs the base run and both agreement values (COMPARE.md prints a stability line at constant target commit).', { label: 'score', phase: 'Score', agentType: 'general-purpose' })`,
+    ``,
+    `log('rejudge complete \u2014 see ' + RUN + '/COMPARE.md')`,
+    ``
+  ].join("\n");
+}
+
+// src/render.ts
+import { join as join48 } from "path";
+function anchorFor(cfg, id) {
+  const d = (cfg.dimensions ?? []).find((x) => x.id === id);
+  return d?.anchors?.length ? d.anchors.map((a) => `${a.standard} \u2014 ${a.ref}`).join("; ") : "\u2014";
+}
+function load2(runDir) {
+  const cfg = readJson(join48(runDir, "eval.config.json"));
+  const doc = readJson(join48(runDir, "findings.json"));
+  const verify = exists(join48(runDir, "VERIFY.json")) ? readJson(join48(runDir, "VERIFY.json")) : null;
+  const backlog = exists(join48(runDir, "BACKLOG.json")) ? readJson(join48(runDir, "BACKLOG.json")) : null;
+  const scorecard = exists(join48(runDir, "scorecard.json")) ? readJson(join48(runDir, "scorecard.json")) : null;
+  return { cfg, doc, verify, backlog, scorecard };
+}
+function render(runDir, opts = {}) {
+  const { cfg, doc, verify, backlog, scorecard } = load2(runDir);
+  const out2 = opts.out ?? runDir;
+  const written = [];
+  if (opts.md !== false) {
+    const p = join48(out2, "index.md");
+    writeText(p, buildMd(cfg, doc, verify, backlog, scorecard));
+    written.push(p);
+  }
+  if (opts.html !== false) {
+    const p = join48(out2, "index.html");
+    writeText(p, buildHtml(cfg, doc, verify, backlog, scorecard));
+    written.push(p);
+  }
+  return written;
+}
+function counts(doc) {
+  const live = doc.findings.filter((f) => f.status !== "dismissed");
+  const defects = live.filter((f) => f.kind !== "opportunity");
+  const opps = live.filter((f) => f.kind === "opportunity");
+  const by = (s) => defects.filter((f) => f.severity === s).length;
+  return { total: defects.length, p0: by("P0"), p1: by("P1"), p2: by("P2"), opps: opps.length };
+}
+function opportunities(doc) {
+  return doc.findings.filter((f) => f.status !== "dismissed" && f.kind === "opportunity").sort((a, b) => opportunityValue(b.impact, b.effort) - opportunityValue(a.impact, a.effort));
+}
+function buildMd(cfg, doc, verify, backlog, scorecard) {
+  const c2 = counts(doc);
+  const rows = doc.findings.filter((f) => f.status !== "dismissed" && f.kind !== "opportunity").map((f) => `| ${f.id} | ${f.severity} | ${f.title.replace(/\|/g, "\\|")} | ${f.status} | ${(f.evidence ?? []).map((e) => `\`${e.ref}\``).join(" ")} |`).join("\n");
+  const prov = provLine(cfg.provenance);
+  const parts2 = [
+    `# Evaluation \u2014 ${cfg.target}`,
+    ``,
+    `> target \`${cfg.targetAbs}\` \xB7 ${cfg.kind} \xB7 ${cfg.category} \xB7 ${c2.total} findings (P0 ${c2.p0} \xB7 P1 ${c2.p1} \xB7 P2 ${c2.p2})${c2.opps ? ` \xB7 ${c2.opps} opportunities` : ""}`,
+    ...prov ? [`> ${prov}`] : [],
+    ``
+  ];
+  if (scorecard) {
+    parts2.push(
+      `## Verdict \u2014 ${scorecard.meetsExpectations ? "\u2705 MEETS" : "\u274C BELOW"} expectations \xB7 ${scorecard.overall}/100`,
+      ``,
+      `_${scorecard.reason} (${scorecard.judges} judge${scorecard.judges === 1 ? "" : "s"})_`,
+      ...scorecard.sensitivity ? [
+        ``,
+        scorecard.sensitivity.robust ? `_Weight sensitivity: verdict robust to \xB10.05 shifts._` : `_Weight sensitivity: verdict flips under a \xB10.05 shift of ${scorecard.sensitivity.flips.join(", ")}._`
+      ] : [],
+      ``,
+      `| dimension | score | weight | anchored to |`,
+      `|-----------|-------|--------|-------------|`,
+      ...scorecard.dimensions.map((d) => `| ${d.name} | ${d.score.toFixed(1)}/5 | ${d.weight} | ${anchorFor(cfg, d.id)} |`),
+      ``
+    );
+  }
+  parts2.push(`## Findings`, ``, `| id | sev | title | status | evidence |`, `|----|-----|-------|--------|----------|`, rows || `| \u2014 | \u2014 | none | \u2014 | \u2014 |`);
+  const opps = opportunities(doc);
+  if (opps.length)
+    parts2.push(
+      ``,
+      `## Opportunities (${opps.length}) \u2014 impact \xD7 effort`,
+      ``,
+      `| id | impact | effort | value | title |`,
+      `|----|--------|--------|-------|-------|`,
+      ...opps.map(
+        (f) => `| ${f.id} | ${f.impact ?? "?"} | ${f.effort ?? "?"} | ${opportunityValue(f.impact, f.effort).toFixed(2)} | ${f.title.replace(/\|/g, "\\|")} |`
+      ),
+      ``,
+      `Quick wins (value \u2265 2): ${opps.filter((f) => opportunityValue(f.impact, f.effort) >= 2).map((f) => f.id).join(", ") || "\u2014"}`
+    );
+  if (verify)
+    parts2.push(
+      ``,
+      `## Verification`,
+      ``,
+      `${verify.ok ? "\u2705" : "\u274C"} ${verify.adjudicated} adjudicated \xB7 ${verify.supported} supported \xB7 ${verify.refuted} refuted \xB7 ${verify.unsupported} unsupported${verify.failures.length ? ` \xB7 fails: ${verify.failures.join(", ")}` : ""}`
+    );
+  if (backlog)
+    parts2.push(
+      ``,
+      `## Fix backlog (${backlog.tasks.length})`,
+      ``,
+      backlog.tasks.map((t) => `- **${t.id}** (${t.priority}) ${t.title} \u2192 \`${t.red.testFile}\``).join("\n") || "- none"
+    );
+  return `${parts2.join("\n")}
+`;
+}
+var STYLE = `body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#111}
+h1{margin-bottom:.2rem}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.4rem .6rem;text-align:left;font-size:14px}
+.p0{color:#b00}.p1{color:#a60}.p2{color:#555}.meta{color:#666}code{background:#f4f4f4;padding:.05rem .3rem;border-radius:3px}
+@media(prefers-color-scheme:dark){body{background:#111;color:#eee}th,td{border-color:#333}code{background:#222}.meta{color:#999}}`;
+function buildHtml(cfg, doc, verify, backlog, scorecard) {
+  const c2 = counts(doc);
+  const verdict = scorecard ? `<h2>Verdict \u2014 ${scorecard.meetsExpectations ? "\u2705 MEETS" : "\u274C BELOW"} expectations \xB7 ${scorecard.overall}/100</h2><p class="meta">${esc(scorecard.reason)} (${scorecard.judges} judge${scorecard.judges === 1 ? "" : "s"})</p>${scorecard.sensitivity ? `<p class="meta">Weight sensitivity: ${scorecard.sensitivity.robust ? "verdict robust to \xB10.05 shifts" : `verdict flips under a \xB10.05 shift of ${esc(scorecard.sensitivity.flips.join(", "))}`}</p>` : ""}<table><tr><th>dimension</th><th>score</th><th>weight</th><th>anchored to</th></tr>${scorecard.dimensions.map((d) => `<tr><td>${esc(d.name)}</td><td>${d.score.toFixed(1)}/5</td><td>${d.weight}</td><td>${esc(anchorFor(cfg, d.id))}</td></tr>`).join("")}</table>` : "";
+  const rows = doc.findings.filter((f) => f.status !== "dismissed" && f.kind !== "opportunity").map(
+    (f) => `<tr><td>${f.id}</td><td class="${f.severity.toLowerCase()}">${f.severity}</td><td>${esc(f.title)}</td><td>${f.status}</td><td>${(f.evidence ?? []).map((e) => `<code>${esc(e.ref)}</code>`).join(" ")}</td></tr>`
+  ).join("");
+  const opps = opportunities(doc);
+  const oppsHtml = opps.length ? `<h2>Opportunities (${opps.length}) \u2014 impact \xD7 effort</h2><table><tr><th>id</th><th>impact</th><th>effort</th><th>value</th><th>title</th></tr>${opps.map((f) => `<tr><td>${f.id}</td><td>${f.impact ?? "?"}</td><td>${f.effort ?? "?"}</td><td>${opportunityValue(f.impact, f.effort).toFixed(2)}</td><td>${esc(f.title)}</td></tr>`).join("")}</table>` : "";
+  const bl = backlog ? `<h2>Fix backlog (${backlog.tasks.length})</h2><ul>${backlog.tasks.map((t) => `<li><b>${t.id}</b> (${t.priority}) ${esc(t.title)} \u2192 <code>${esc(t.red.testFile)}</code></li>`).join("")}</ul>` : "";
+  const vf = verify ? `<h2>Verification</h2><p>${verify.ok ? "\u2705" : "\u274C"} ${verify.adjudicated} adjudicated \xB7 ${verify.supported} supported \xB7 ${verify.refuted} refuted \xB7 ${verify.unsupported} unsupported${verify.failures.length ? ` \xB7 fails: ${esc(verify.failures.join(", "))}` : ""}</p>` : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ultraeval \u2014 ${esc(cfg.target)}</title><style>${STYLE}</style></head><body>
+<h1>Evaluation \u2014 ${esc(cfg.target)}</h1>
+<p class="meta"><code>${esc(cfg.targetAbs)}</code> \xB7 ${cfg.kind} \xB7 ${esc(cfg.category)} \xB7 ${c2.total} findings (P0 ${c2.p0} \xB7 P1 ${c2.p1} \xB7 P2 ${c2.p2})${c2.opps ? ` \xB7 ${c2.opps} opportunities` : ""}</p>
+${provLine(cfg.provenance) ? `<p class="meta">${esc(provLine(cfg.provenance))}</p>` : ""}
+${verdict}
+<h2>Findings</h2><table><tr><th>id</th><th>sev</th><th>title</th><th>status</th><th>evidence</th></tr>${rows}</table>
+${oppsHtml}
+${vf}${bl}</body></html>
+`;
+}
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 // src/status.ts

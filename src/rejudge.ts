@@ -1,8 +1,9 @@
 import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { isJudgeCut } from "./score.js";
 import { agentContracts } from "./templates.js";
 import { type EvalConfig, JUDGE_LENSES } from "./types.js";
-import { exists, readJson, writeJson, writeText } from "./util.js";
+import { exists, readJson, readText, writeJson, writeText } from "./util.js";
 
 // Test-retest verdict stability: reuse a completed run's evidence artifacts
 // verbatim, wipe the judge panel, and re-judge at ~10% of a full run's cost.
@@ -14,6 +15,10 @@ const COPY_DIRS = ["research", "runs"];
 export function rejudgeRun(runDir: string, outDir: string, engineAbs: string): string[] {
   if (!exists(join(runDir, "eval.config.json"))) throw new Error(`refusing to rejudge ${runDir}: not an ultraeval run (no eval.config.json)`);
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
+  // Another run's verdicts must not be replaced, and a leftover scorecard would
+  // pass for the new panel's.
+  const held = [...COPY_FILES, ...COPY_DIRS, "judges.jsonl", "scorecard.json"].filter((f) => exists(join(outDir, f)));
+  if (held.length) throw new Error(`refusing to rejudge into ${outDir}: it already holds a run (${held.join(", ")}) — give a new --out`);
   mkdirSync(outDir, { recursive: true });
   const copied: string[] = [];
   for (const f of COPY_FILES) {
@@ -26,6 +31,17 @@ export function rejudgeRun(runDir: string, outDir: string, engineAbs: string): s
     cpSync(join(runDir, d), join(outDir, d), { recursive: true });
     copied.push(`${d}/`);
   }
+  // A judge cut belongs to the panel it was made for: kept, it would excuse a
+  // judge missing from the fresh one.
+  const budget = join(outDir, "runs", "budget.md");
+  if (exists(budget))
+    writeText(
+      budget,
+      readText(budget)
+        .split("\n")
+        .filter((l) => !isJudgeCut(l))
+        .join("\n"),
+    );
   writeJson(join(outDir, "eval.config.json"), { ...cfg, panel: [...JUDGE_LENSES] });
   writeText(join(outDir, "judges.jsonl"), ""); // a FRESH panel — stability is only meaningful with new judges
   writeText(join(outDir, "agents", "judge.md"), agentContracts(cfg, outDir, engineAbs).judge as string);
