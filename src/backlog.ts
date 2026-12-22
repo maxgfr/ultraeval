@@ -2,7 +2,19 @@ import { type Dirent, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Backlog, EvalConfig, Finding, FindingsDoc, FixTask, Severity, VerifyResult } from "./types.js";
 import { SEVERITY_DEFS } from "./types.js";
-import { exists, opportunityPriority, opportunityValue, parseEvidenceRef, readJson, resolveTargetAbs, SEV_ORDER, slug, writeJson, writeText } from "./util.js";
+import {
+  exists,
+  opportunityPriority,
+  opportunityValue,
+  parseEvidenceRef,
+  readJson,
+  readText,
+  resolveTargetAbs,
+  SEV_ORDER,
+  slug,
+  writeJson,
+  writeText,
+} from "./util.js";
 
 export interface BacklogOpts {
   out?: string;
@@ -28,6 +40,10 @@ type TestLayout = "tests" | "test" | "__tests__" | "colocated" | null;
 interface TestConvention {
   layout: TestLayout;
   suffix: ".test" | ".spec";
+  /** Extension of the existing JS/TS tests, for a finding with no source file. */
+  ext?: string;
+  /** The tests run on Node's own runner: no manifest is needed to run them. */
+  nodeTest?: boolean;
 }
 
 const TEST_PATH_RE = /(\.test\.|\.spec\.|_test\.|(^|\/)test_|(^|\/)tests?\/|(^|\/)__tests__\/)/;
@@ -66,14 +82,17 @@ function detectTestConvention(targetAbs: string): TestConvention {
   const suffix: ".test" | ".spec" = spec > test ? ".spec" : ".test";
   const has = (re: RegExp) => files.some((f) => re.test(f));
   const layout: TestLayout = has(/(^|\/)__tests__\//) ? "__tests__" : has(/^tests\//) ? "tests" : has(/^test\//) ? "test" : "colocated";
-  return { layout, suffix };
+  const js = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f));
+  const ext = js[0]?.slice(js[0].lastIndexOf("."));
+  const nodeTest = js.some((f) => /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join(targetAbs, f))));
+  return { layout, suffix, ...(ext ? { ext } : {}), ...(nodeTest ? { nodeTest } : {}) };
 }
 
 // `conv` is the target's test convention, detected ONCE per run (it depends only
 // on the target, not the finding) and threaded in — see buildBacklog.
 function guessTestFile(targets: string[], f: Finding, conv: TestConvention): string {
   const src = targets.find((t) => /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rb|java|php|rs)$/.test(t));
-  if (!src) return `tests/${slug(f.title)}.test.ts`;
+  if (!src) return `${conv.layout === "test" ? "test" : "tests"}/${slug(f.title)}${conv.suffix}${conv.ext ?? ".ts"}`;
   const dot = src.lastIndexOf(".");
   const ext = src.slice(dot);
   const stem = src.slice(0, dot); // path without the extension
@@ -118,7 +137,7 @@ function freshTestFile(guess: string, disc: string, targetAbs: string): string {
 
 // A runnable test entrypoint detected from the target's manifest — verify-fix
 // replays verify.command verbatim through a shell, so prose must be a last resort.
-function detectVerifyCommand(targetAbs: string): string | null {
+function detectVerifyCommand(targetAbs: string, conv: TestConvention): string | null {
   if (exists(join(targetAbs, "package.json"))) {
     const pkg = readJson<{ scripts?: Record<string, string> }>(join(targetAbs, "package.json"));
     if (pkg.scripts?.test) {
@@ -130,6 +149,7 @@ function detectVerifyCommand(targetAbs: string): string | null {
   if (exists(join(targetAbs, "go.mod"))) return "go test ./...";
   if (exists(join(targetAbs, "Cargo.toml"))) return "cargo test";
   if (exists(join(targetAbs, "pytest.ini")) || exists(join(targetAbs, "pyproject.toml"))) return "pytest";
+  if (conv.nodeTest) return "node --test";
   return null;
 }
 
@@ -149,7 +169,7 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
   // depend only on the target, so recomputing them per finding walked the test
   // tree and re-read the manifest O(findings) times for identical results.
   const conv = detectTestConvention(targetAbs);
-  const verifyCommand = detectVerifyCommand(targetAbs);
+  const verifyCommand = detectVerifyCommand(targetAbs, conv);
   const prio = (f: Finding): Severity => (f.kind === "opportunity" ? opportunityPriority(f.impact) : f.severity);
   const confirmed = (doc.findings ?? [])
     .filter((f) => f.status !== "dismissed" && !failed.has(f.id))
@@ -199,11 +219,7 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
         // Prefer the runner detected from the target's own manifest/lockfile —
         // verify-fix replays this verbatim through a shell, so a hardcoded pnpm
         // string misleads an npm/yarn/bun target. Prose is only a last resort.
-        command:
-          verifyCommand ??
-          (cfg.kind === "skill"
-            ? "pnpm test  # then re-run the target's own check/verify gate"
-            : "run the new test (must pass) + the full suite (nothing regresses)"),
+        command: verifyCommand ?? "run the new test (must pass) + the full suite (nothing regresses)",
       },
       dependsOn: [],
     };

@@ -124,6 +124,14 @@ describe("compare — two eval runs", () => {
     expect(r.md).toMatch(/\|Δoverall\| = 4/);
   });
 
+  it("says that new findings on the same commit are not a change of the target", () => {
+    const base = withConfig(runDir([f("a")], 70), dims, prov());
+    const cur = withConfig(runDir([f("a"), f("late find", "b:2")], 60), dims, prov());
+    expect(compareRuns(base, cur).md).toMatch(/same commit aaaaaaa: .* not between two versions of the target/);
+    const edited = withConfig(runDir([f("late find", "b:2")], 60), dims, prov({ targetGit: { commit: "a".repeat(40), dirty: true } }));
+    expect(compareRuns(base, edited).md).not.toMatch(/same commit/);
+  });
+
   it("prints no stability line when the target commits differ", () => {
     const base = withConfig(runDir([f("bug A")], 80), dims, prov());
     const cur = withConfig(runDir([f("bug A")], 84), dims, prov({ targetGit: { commit: "b".repeat(40), dirty: false } }));

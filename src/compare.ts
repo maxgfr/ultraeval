@@ -150,13 +150,20 @@ export function compareRuns(baseDir: string, newDir: string): CompareResult {
     base.score && cur.score && baseCommit && curCommit && baseCommit === curCommit
       ? `\nStability (same target commit ${baseCommit.slice(0, 7)}): |Δoverall| = ${Math.abs(scoreDelta ?? 0)} · agreement ${base.score.agreement ?? "—"} → ${cur.score.agreement ?? "—"}`
       : "";
+  // Same code on both sides: a finding only one run has was found late or missed,
+  // it was not introduced or fixed by a change.
+  const dirty = base.cfg?.provenance?.targetGit?.dirty || cur.cfg?.provenance?.targetGit?.dirty;
+  const sameCode =
+    baseCommit && baseCommit === curCommit && !dirty && (introduced.length || resolved.length)
+      ? `\n> Both runs evaluated the same commit ${baseCommit.slice(0, 7)}: what is listed below as resolved or introduced is a difference between the evaluations, not between two versions of the target.\n`
+      : "";
   const md = `# Comparison — base \`${baseDir}\` → current \`${newDir}\`
 
 - base: ${provLine(base.cfg?.provenance, "no provenance (legacy run)")}
 - current: ${provLine(cur.cfg?.provenance, "no provenance (legacy run)")}
 
 ${scoreLine}${stabilityLine}
-${warningBlock}
+${warningBlock}${sameCode}
 ## Resolved since base (${resolved.length})
 
 ${resolved.map(line).join("\n") || "- none"}

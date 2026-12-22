@@ -29833,11 +29833,14 @@ function detectTestConvention(targetAbs) {
   const suffix = spec > test ? ".spec" : ".test";
   const has = (re) => files.some((f) => re.test(f));
   const layout = has(/(^|\/)__tests__\//) ? "__tests__" : has(/^tests\//) ? "tests" : has(/^test\//) ? "test" : "colocated";
-  return { layout, suffix };
+  const js = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f));
+  const ext = js[0]?.slice(js[0].lastIndexOf("."));
+  const nodeTest = js.some((f) => /\.[cm]?js$/.test(f) && /["']node:test["']/.test(readText(join32(targetAbs, f))));
+  return { layout, suffix, ...ext ? { ext } : {}, ...nodeTest ? { nodeTest } : {} };
 }
 function guessTestFile(targets, f, conv) {
   const src = targets.find((t) => /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rb|java|php|rs)$/.test(t));
-  if (!src) return `tests/${slug(f.title)}.test.ts`;
+  if (!src) return `${conv.layout === "test" ? "test" : "tests"}/${slug(f.title)}${conv.suffix}${conv.ext ?? ".ts"}`;
   const dot = src.lastIndexOf(".");
   const ext = src.slice(dot);
   const stem2 = src.slice(0, dot);
@@ -29867,7 +29870,7 @@ function freshTestFile(guess, disc, targetAbs) {
   for (let n = 2; exists(join32(targetAbs, candidate)); n++) candidate = distinctTestPath(guess, `${disc}-${n}`);
   return candidate;
 }
-function detectVerifyCommand(targetAbs) {
+function detectVerifyCommand(targetAbs, conv) {
   if (exists(join32(targetAbs, "package.json"))) {
     const pkg = readJson(join32(targetAbs, "package.json"));
     if (pkg.scripts?.test) {
@@ -29879,6 +29882,7 @@ function detectVerifyCommand(targetAbs) {
   if (exists(join32(targetAbs, "go.mod"))) return "go test ./...";
   if (exists(join32(targetAbs, "Cargo.toml"))) return "cargo test";
   if (exists(join32(targetAbs, "pytest.ini")) || exists(join32(targetAbs, "pyproject.toml"))) return "pytest";
+  if (conv.nodeTest) return "node --test";
   return null;
 }
 function buildBacklog(runDir, opts = {}) {
@@ -29894,7 +29898,7 @@ function buildBacklog(runDir, opts = {}) {
   }
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
   const conv = detectTestConvention(targetAbs);
-  const verifyCommand = detectVerifyCommand(targetAbs);
+  const verifyCommand = detectVerifyCommand(targetAbs, conv);
   const prio = (f) => f.kind === "opportunity" ? opportunityPriority(f.impact) : f.severity;
   const confirmed = (doc.findings ?? []).filter((f) => f.status !== "dismissed" && !failed2.has(f.id)).sort((a, b) => {
     const pa = SEV_ORDER[prio(a)] ?? 9;
@@ -29929,7 +29933,7 @@ function buildBacklog(runDir, opts = {}) {
         // Prefer the runner detected from the target's own manifest/lockfile —
         // verify-fix replays this verbatim through a shell, so a hardcoded pnpm
         // string misleads an npm/yarn/bun target. Prose is only a last resort.
-        command: verifyCommand ?? (cfg.kind === "skill" ? "pnpm test  # then re-run the target's own check/verify gate" : "run the new test (must pass) + the full suite (nothing regresses)")
+        command: verifyCommand ?? "run the new test (must pass) + the full suite (nothing regresses)"
       },
       dependsOn: []
     };
@@ -31136,13 +31140,17 @@ ${warnings.map((w) => `> **\u26A0 ${w}**`).join("\n")}
   const curCommit = cur.cfg?.provenance?.targetGit?.commit;
   const stabilityLine = base.score && cur.score && baseCommit && curCommit && baseCommit === curCommit ? `
 Stability (same target commit ${baseCommit.slice(0, 7)}): |\u0394overall| = ${Math.abs(scoreDelta ?? 0)} \xB7 agreement ${base.score.agreement ?? "\u2014"} \u2192 ${cur.score.agreement ?? "\u2014"}` : "";
+  const dirty = base.cfg?.provenance?.targetGit?.dirty || cur.cfg?.provenance?.targetGit?.dirty;
+  const sameCode = baseCommit && baseCommit === curCommit && !dirty && (introduced.length || resolved.length) ? `
+> Both runs evaluated the same commit ${baseCommit.slice(0, 7)}: what is listed below as resolved or introduced is a difference between the evaluations, not between two versions of the target.
+` : "";
   const md = `# Comparison \u2014 base \`${baseDir}\` \u2192 current \`${newDir}\`
 
 - base: ${provLine(base.cfg?.provenance, "no provenance (legacy run)")}
 - current: ${provLine(cur.cfg?.provenance, "no provenance (legacy run)")}
 
 ${scoreLine}${stabilityLine}
-${warningBlock}
+${warningBlock}${sameCode}
 ## Resolved since base (${resolved.length})
 
 ${resolved.map(line2).join("\n") || "- none"}
@@ -32887,7 +32895,7 @@ function bool(v) {
 }
 function strArray2(v) {
   const a = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : void 0;
-  return a && a.length ? a : void 0;
+  return a?.length ? a : void 0;
 }
 function positive(v, key2) {
   const n = num3(v);

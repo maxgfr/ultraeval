@@ -156,14 +156,24 @@ describe("backlog — TDD fix cards", () => {
     expect(bl.tasks[0]?.verify.command).toBe("npm test"); // NOT "pnpm test  # ..."
   });
 
-  it("skill tasks keep the pnpm prose fallback only when no manifest is detectable", () => {
+  it("a skill with no manifest gets no invented pnpm command", () => {
     const run = scaffold([mk("F1", "P1", "confirmed")]); // scaffold target has no package.json
     const cfgPath = join(run, "eval.config.json");
     const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
     cfg.kind = "skill";
     writeFileSync(cfgPath, JSON.stringify(cfg));
-    const bl = buildBacklog(run);
-    expect(bl.tasks[0]?.verify.command).toMatch(/pnpm test/);
+    // `pnpm test` cannot pass there, and verify-fix replays this command.
+    expect(buildBacklog(run).tasks[0]?.verify.command).toMatch(/^run the new test/);
+  });
+
+  it("follows tests written for Node's own runner when there is no manifest", () => {
+    const run = scaffold([mk("F1", "P1", "confirmed"), { ...mk("F2", "P2", "confirmed"), title: "Link is dead", evidence: [{ ref: "SKILL.md:1" }] }]);
+    const target = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8")).targetAbs;
+    mkdirSync(join(target, "tests"), { recursive: true });
+    writeFileSync(join(target, "tests", "a.test.mjs"), 'import { test } from "node:test";\n');
+    const tasks = buildBacklog(run).tasks;
+    expect(tasks[0]?.verify.command).toBe("node --test");
+    expect(tasks.find((t) => t.findingId === "F2")?.red.testFile).toBe("tests/link-is-dead.test.mjs");
   });
 
   it("derives a dependsOn chain when tasks share a target file", () => {
