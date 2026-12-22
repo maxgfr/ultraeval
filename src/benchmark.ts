@@ -312,9 +312,22 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
           row = rows.find((r) => r.sampleId === sample.id)!;
         return row.status === "completed" ? (passed.get(sample.id) ?? 0) / task.criteria.length : 0;
       };
+      // An execution that broke says nothing about the other arm: a control
+      // session that crashed must not hand the skill a win.
+      const errored = (["with-skill", "without-skill"] as const).filter((condition) => {
+        const sample = plan.samples.find((s) => s.taskId === task.id && s.repetition === i + 1 && s.condition === condition)!;
+        return rows.find((r) => r.sampleId === sample.id)!.status === "error";
+      });
       const withSkill = get("with-skill"),
         withoutSkill = get("without-skill");
-      return { taskId: task.id, repetition: i + 1, withSkill, withoutSkill, delta: withSkill - withoutSkill };
+      return {
+        taskId: task.id,
+        repetition: i + 1,
+        withSkill,
+        withoutSkill,
+        delta: errored.length ? null : withSkill - withoutSkill,
+        ...(errored.length ? { errored } : {}),
+      };
     }),
   );
   const limitations = [
@@ -328,9 +341,10 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
     observationsSha256: digest(read(join(run, "OBSERVATIONS.json"))),
     judgmentsSha256: digest(rawJudgments),
     summary: {
-      wins: pairs.filter((p) => p.delta > 0).length,
-      losses: pairs.filter((p) => p.delta < 0).length,
+      wins: pairs.filter((p) => p.delta !== null && p.delta > 0).length,
+      losses: pairs.filter((p) => p.delta !== null && p.delta < 0).length,
       ties: pairs.filter((p) => p.delta === 0).length,
+      inconclusive: pairs.filter((p) => p.delta === null).length,
     },
     conditions: { "with-skill": tally("with-skill"), "without-skill": tally("without-skill") },
     pairs,
@@ -340,7 +354,7 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
   const lines = [
     "# Observed paired skill utility",
     "",
-    `Pairs: ${pairs.length}; wins ${report.summary.wins}, losses ${report.summary.losses}, ties ${report.summary.ties} (criterion pass fraction).`,
+    `Pairs: ${pairs.length}; wins ${report.summary.wins}, losses ${report.summary.losses}, ties ${report.summary.ties}, inconclusive ${report.summary.inconclusive} (an execution error on either side) (criterion pass fraction).`,
     "",
     "| Condition | Fully passed | Tokens | Elapsed ms | Cost USD | Budget exceeded | Errors |",
     "| --- | --- | --- | --- | --- | --- | --- |",

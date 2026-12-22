@@ -202,13 +202,20 @@ describe("paired skill utility benchmark", () => {
     expect(report.conditions["with-skill"]).toMatchObject({ tokens: null, errors: 2, passed: 0 });
     expect(readFileSync(join(f.run, "BENCHMARK-REPORT.md"), "utf8")).toContain("unknown");
   });
-  it.each([
-    { tasks: [] },
-    { repetitions: 0 },
-    { tokenBudget: 0 },
-    { timeBudgetMs: Number.POSITIVE_INFINITY },
-  ])("rejects a vacuous or invalid protocol %j", (overrides) => {
-    const f = setup(overrides);
-    expect(() => prepareBenchmark(f.path, f.run)).toThrow();
+  it("does not hand the skill a win when the control session crashed", () => {
+    const f = observed();
+    const control = new Set(f.plan.samples.filter((s) => s.condition === "without-skill").map((s) => s.id));
+    for (const r of f.rows as Array<Record<string, unknown>>) if (control.has(r.sampleId as string)) r.status = "error";
+    writeFileSync(f.results, JSON.stringify({ rows: f.rows }));
+    const report = judgeBenchmark(f.run, judgments(f).path);
+    expect(report.summary).toEqual({ wins: 0, losses: 0, ties: 0, inconclusive: 2 });
+    expect(report.conditions["without-skill"].errors).toBe(2);
   });
+  it.each([{ tasks: [] }, { repetitions: 0 }, { tokenBudget: 0 }, { timeBudgetMs: Number.POSITIVE_INFINITY }])(
+    "rejects a vacuous or invalid protocol %j",
+    (overrides) => {
+      const f = setup(overrides);
+      expect(() => prepareBenchmark(f.path, f.run)).toThrow();
+    },
+  );
 });

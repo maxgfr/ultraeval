@@ -19,6 +19,8 @@ const fail = (m) => {
   failures++;
   console.log(`  FAIL ${m}`);
 };
+// A negative probe wants exit 1, "the gate failed". Exit 2 or a signal means the
+// engine broke, and "not 0" would have counted a crash as a working gate.
 const run = (args, cwd) => spawnSync("node", [BUNDLE, ...args], { encoding: "utf8", cwd: cwd ?? ROOT });
 
 if (!existsSync(BUNDLE)) {
@@ -47,13 +49,13 @@ function gateProbe() {
     const original = doc.findings[0].evidence[0].ref;
     doc.findings[0].evidence[0].ref = "app.js:99999";
     writeFileSync(fp, JSON.stringify(doc));
-    if (run(["check", "--run", dir]).status === 0) return fail("[gate] doctored line slipped through check");
+    if (run(["check", "--run", dir]).status !== 1) return fail("[gate] doctored line slipped through check");
     pass("[gate] doctored citation fails check (exit 1)");
     doc.findings[0].evidence[0].ref = original;
     writeFileSync(fp, JSON.stringify(doc));
 
     // --require-verify must fire before adjudication.
-    if (run(["check", "--run", dir, "--semantic", "--require-verify"]).status === 0) return fail("[gate] --require-verify passed with no VERIFY.json");
+    if (run(["check", "--run", dir, "--semantic", "--require-verify"]).status !== 1) return fail("[gate] --require-verify passed with no VERIFY.json");
     pass("[gate] --require-verify fails without VERIFY.json");
 
     run(["verify", "--run", dir]); // build the worklist
@@ -62,7 +64,7 @@ function gateProbe() {
     writeProbeVerdicts(dir, "refuted");
     const redApply = run(["verify", "--run", dir, "--apply", join(dir, "verdicts.probe.json")]);
     const redCheck = run(["check", "--run", dir, "--semantic"]);
-    if (redApply.status === 0 || redCheck.status === 0) return fail("[gate] a refuted finding slipped the semantic gate");
+    if (redApply.status !== 1 || redCheck.status !== 1) return fail("[gate] a refuted finding slipped the semantic gate");
     pass("[gate] RED refuted verdict fails verify + check --semantic");
 
     // GREEN (semantic): a supported+adjudicated verdict must pass.
@@ -105,7 +107,7 @@ function schemaProbe() {
     const doc = JSON.parse(readFileSync(fp, "utf8"));
     doc.findings[0].severity = "critical"; // not P0/P1/P2
     writeFileSync(fp, JSON.stringify(doc));
-    if (run(["check", "--run", dir]).status === 0) return fail("[schema] an invalid severity slipped through check");
+    if (run(["check", "--run", dir]).status !== 1) return fail("[schema] an invalid severity slipped through check");
     pass("[schema] check rejects an invalid severity (exit 1)");
   } catch (e) {
     fail(`[schema] ${e.message}`);
@@ -169,7 +171,7 @@ function opportunityProbe() {
     pass("[opportunity] grounded opportunity (impact+effort, real anchor) passes check");
     doc.findings[doc.findings.length - 1].impact = undefined;
     writeFileSync(fp, JSON.stringify(doc));
-    if (run(["check", "--run", dir]).status === 0) return fail("[opportunity] an opportunity without impact slipped through");
+    if (run(["check", "--run", dir]).status !== 1) return fail("[opportunity] an opportunity without impact slipped through");
     pass("[opportunity] opportunity missing impact fails check (exit 1)");
   } catch (e) {
     fail(`[opportunity] ${e.message}`);
@@ -188,7 +190,7 @@ function containmentProbe() {
     const doc = JSON.parse(readFileSync(fp, "utf8"));
     doc.findings[0].evidence = [{ ref: "run:../ue-eval-outside.txt" }];
     writeFileSync(fp, JSON.stringify(doc));
-    if (run(["check", "--run", dir]).status === 0) return fail("[containment] a run:-escape ref slipped through check");
+    if (run(["check", "--run", dir]).status !== 1) return fail("[containment] a run:-escape ref slipped through check");
     pass("[containment] run: ref escaping the run dir fails check (exit 1)");
   } catch (e) {
     fail(`[containment] ${e.message}`);
@@ -211,8 +213,8 @@ function honeypotProbe() {
 
     // RED: complacent skeptic grades everything supported → apply and the exit gate must fail.
     writeProbeVerdicts(dir, "supported");
-    if (run(["verify", "--run", dir, "--apply", join(dir, "verdicts.probe.json")]).status === 0) return fail("[honeypot] a complacent skeptic slipped through --apply");
-    if (run(["check", "--run", dir, "--semantic", "--require-verify"]).status === 0) return fail("[honeypot] check --require-verify passed despite failed honeypots");
+    if (run(["verify", "--run", dir, "--apply", join(dir, "verdicts.probe.json")]).status !== 1) return fail("[honeypot] a complacent skeptic slipped through --apply");
+    if (run(["check", "--run", dir, "--semantic", "--require-verify"]).status !== 1) return fail("[honeypot] check --require-verify passed despite failed honeypots");
     pass("[honeypot] RED complacent skeptic (all supported) is caught by apply + check");
 
     // GREEN: honest skeptic supports real pairs, rejects the traps.
@@ -233,7 +235,7 @@ function cleanGuardProbe() {
   const dir = mkdtempSync(join(tmpdir(), "ue-eval-clean-"));
   try {
     writeFileSync(join(dir, "precious.txt"), "do not delete\n");
-    if (run(["clean", "--run", dir, "--all"]).status === 0) return fail("[clean] --all deleted a non-run directory");
+    if (run(["clean", "--run", dir, "--all"]).status !== 2) return fail("[clean] --all deleted a non-run directory");
     if (!existsSync(join(dir, "precious.txt"))) return fail("[clean] refusal still removed files");
     pass("[clean] --all refuses a non-run directory (guard holds)");
   } catch (e) {
@@ -262,7 +264,7 @@ function scopeProbe() {
 
     const finding = (ref, extra = {}) => ({ findings: [{ id: "F1", severity: "P1", title: "t", statement: "s", evidence: [{ ref }], status: "confirmed", ...extra }] });
     writeFileSync(join(runDir, "findings.json"), JSON.stringify(finding("tools/helper.js:1")));
-    if (run(["check", "--run", runDir]).status === 0) return fail("[scope] an out-of-scope citation slipped through check");
+    if (run(["check", "--run", runDir]).status !== 1) return fail("[scope] an out-of-scope citation slipped through check");
     pass("[scope] out-of-scope citation fails check (exit 1)");
 
     writeFileSync(join(runDir, "findings.json"), JSON.stringify(finding("tools/helper.js:1", { tags: ["scope-exempt"] })));
@@ -307,7 +309,7 @@ function oneshotProbe() {
     pass("[oneshot] grounded finding passes the structural gate (exit 0)");
 
     const rv = run(["check", "--run", runDir, "--require-verify"]);
-    if (rv.status === 0) return fail("[oneshot] --require-verify passed on a one-shot run");
+    if (rv.status !== 1) return fail("[oneshot] --require-verify passed on a one-shot run");
     if (!/one-shot/.test(rv.stdout + rv.stderr)) return fail("[oneshot] --require-verify refusal does not name the one-shot profile");
     pass("[oneshot] --require-verify refuses explicitly (upgrade path named)");
   } catch (e) {

@@ -6,14 +6,19 @@ import { exists, parseEvidenceRef, provLine, readJson, titleKey, writeText } fro
 interface Side {
   findings: Finding[];
   score: Scorecard | null;
+  hasFindings: boolean;
   cfg: EvalConfig | null;
 }
 
 function load(dir: string): Side {
+  // A mistyped or empty directory must not read as "a run with no findings":
+  // every finding of the other side would be reported as resolved.
+  if (!exists(join(dir, "eval.config.json")) && !exists(join(dir, "findings.json")))
+    throw new Error(`${dir} is not an ultraeval run (no eval.config.json, no findings.json)`);
   const findings = exists(join(dir, "findings.json")) ? (readJson<FindingsDoc>(join(dir, "findings.json")).findings ?? []) : [];
   const score = exists(join(dir, "scorecard.json")) ? readJson<Scorecard>(join(dir, "scorecard.json")) : null;
   const cfg = exists(join(dir, "eval.config.json")) ? readJson<EvalConfig>(join(dir, "eval.config.json")) : null;
-  return { findings, score, cfg };
+  return { findings, score, hasFindings: exists(join(dir, "findings.json")), cfg };
 }
 
 // Findings are matched across runs by kind+title (ids differ between runs)…
@@ -73,6 +78,7 @@ export interface CompareResult {
   resolved: Finding[]; // present-and-live in base, gone/dismissed in current
   introduced: Finding[]; // new in current
   retitled: { from: Finding; to: Finding }[]; // same evidence fingerprint, new title
+  unmeasured: string[]; // sides with no findings or no score — nothing to gate on
   warnings: string[]; // comparability caveats — surface them with the delta
   md: string;
 }
@@ -84,6 +90,8 @@ export function gateFailures(r: CompareResult): string[] {
   // one-shot run and a full run measure with different rigor — refuse the gate.
   if (r.warnings.some((w) => w.includes("one-shot vs full-pipeline")))
     fails.push("one-shot vs full-pipeline comparison is not gateable — rerun both sides at the same rigor");
+  // A run that produced nothing has no regression to show; that is not a pass.
+  for (const u of r.unmeasured) fails.push(u);
   if (r.scoreDelta !== null && r.scoreDelta < 0) fails.push(`score dropped by ${-r.scoreDelta}`);
   const p0 = r.introduced.filter((f) => f.kind !== "opportunity" && f.severity === "P0");
   if (p0.length) fails.push(`introduced P0 defect(s): ${p0.map((f) => f.title).join("; ")}`);
@@ -119,6 +127,14 @@ export function compareRuns(baseDir: string, newDir: string): CompareResult {
   introduced = introducedLeft;
   const scoreDelta = base.score && cur.score ? cur.score.overall - base.score.overall : null;
   const warnings = comparabilityWarnings(base, cur);
+  const unmeasured: string[] = [];
+  for (const [name, side] of [
+    ["base", base],
+    ["current", cur],
+  ] as const) {
+    if (!side.hasFindings) unmeasured.push(`${name} run has no findings.json — its findings are unknown, not absent`);
+    if (!side.score) unmeasured.push(`${name} run has no scorecard.json — run \`score\` on it first`);
+  }
 
   const line = (f: Finding) => `- ${f.kind === "opportunity" ? "opp" : f.severity} · ${f.title}`;
   const scoreLine =
@@ -153,7 +169,7 @@ ${introduced.map(line).join("\n") || "- none"}
 
 ${retitled.map((p) => `- ${p.from.title} → ${p.to.title}`).join("\n") || "- none"}
 `;
-  return { scoreDelta, resolved, introduced, retitled, warnings, md };
+  return { scoreDelta, resolved, introduced, retitled, unmeasured, warnings, md };
 }
 
 export function runCompare(baseDir: string, newDir: string, outDir: string): CompareResult {

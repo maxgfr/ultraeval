@@ -1,8 +1,8 @@
 import { cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { agentContracts } from "./templates.js";
-import type { EvalConfig } from "./types.js";
-import { exists, readJson, writeText } from "./util.js";
+import { type EvalConfig, JUDGE_LENSES } from "./types.js";
+import { exists, readJson, writeJson, writeText } from "./util.js";
 
 // Test-retest verdict stability: reuse a completed run's evidence artifacts
 // verbatim, wipe the judge panel, and re-judge at ~10% of a full run's cost.
@@ -26,6 +26,7 @@ export function rejudgeRun(runDir: string, outDir: string, engineAbs: string): s
     cpSync(join(runDir, d), join(outDir, d), { recursive: true });
     copied.push(`${d}/`);
   }
+  writeJson(join(outDir, "eval.config.json"), { ...cfg, panel: [...JUDGE_LENSES] });
   writeText(join(outDir, "judges.jsonl"), ""); // a FRESH panel — stability is only meaningful with new judges
   writeText(join(outDir, "agents", "judge.md"), agentContracts(cfg, outDir, engineAbs).judge as string);
   writeText(join(outDir, "rejudge.workflow.mjs"), rejudgeWorkflow(cfg, outDir, engineAbs, runDir));
@@ -52,7 +53,7 @@ function rejudgeWorkflow(cfg: EvalConfig, outAbs: string, engineAbs: string, bas
     `// Parse-safe guard: under plain \`node\` the Workflow-harness globals are absent.`,
     `if (typeof phase === 'undefined') {`,
     `  console.error('rejudge.workflow.mjs is an optional Claude Code Workflow script, not a plain Node script — agent()/phase()/parallel()/log() come from the harness.')`,
-    `  console.error('Any host: dispatch a subagent per contract under ' + AGENTS + '/*.md (see SKILL.md), then score and compare.')`,
+    `  console.error('Any host: dispatch a subagent per contract under ' + AGENTS + '/*.md (see references/scoring.md), then score and compare.')`,
     `  console.error('Optional — Claude Code: launch it with Workflow({ scriptPath: ' + JSON.stringify(RUN + '/rejudge.workflow.mjs') + ' })')`,
     `  process.exit(2)`,
     `}`,
@@ -67,8 +68,10 @@ function rejudgeWorkflow(cfg: EvalConfig, outAbs: string, engineAbs: string, bas
     `log('ultraeval rejudge (test-retest) for ' + RUN)`,
     ``,
     `phase('Judge')`,
-    `const LENSES = ['correctness+grounding', 'completeness+coverage', 'ux+meets-expectations']`,
-    `await parallel(LENSES.map((lens, i) => () => agent(contract('judge', 'LENS=' + lens), { label: 'judge' + (i + 1), phase: 'Judge', agentType: 'general-purpose' })))`,
+    `const LENSES = ${JSON.stringify(JUDGE_LENSES)}`,
+    `const verdicts = await parallel(LENSES.map((lens, i) => () => agent(contract('judge', 'LENS=' + lens), { label: 'judge' + (i + 1), phase: 'Judge', agentType: 'general-purpose' })))`,
+    `const lost = LENSES.filter((_, i) => !verdicts || !verdicts[i])`,
+    `if (lost.length) log('judges that returned nothing (score refuses to green-light an incomplete panel): ' + lost.join(', '))`,
     ``,
     `phase('Score')`,
     `await agent('Run \`node ' + ENGINE + ' score --run ' + RUN + '\` then \`node ' + ENGINE + ' compare --run ' + RUN + ' --base ' + BASE + '\`. Report the verdict, |Δoverall| vs the base run and both agreement values (COMPARE.md prints a stability line at constant target commit).', { label: 'score', phase: 'Score', agentType: 'general-purpose' })`,

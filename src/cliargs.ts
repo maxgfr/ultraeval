@@ -95,8 +95,13 @@ export function parse(argv: string[]): Args {
     if (a === "-h") args.help = true;
     else if (a === "-v") args.version = true;
     else if (a.startsWith("--")) {
-      if (VALUE_FLAGS.has(a)) args[a.slice(2)] = argv[++i] ?? "";
-      else if (OPTIONAL_VALUE_FLAGS.has(a)) {
+      if (VALUE_FLAGS.has(a)) {
+        // `verify --apply` with its value forgotten used to fall back to worklist
+        // mode, overwrite the filled verdicts and exit 0.
+        const next = argv[++i];
+        if (next === undefined || next.startsWith("--")) throw new Error(`${a} needs a value`);
+        args[a.slice(2)] = next;
+      } else if (OPTIONAL_VALUE_FLAGS.has(a)) {
         const next = argv[i + 1];
         args[a.slice(2)] = next !== undefined && !next.startsWith("--") ? (argv[++i] as string) : "";
       } else args[a.slice(2)] = true;

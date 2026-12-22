@@ -162,7 +162,7 @@ describe("the bundled MCP server over stdio", () => {
 
     const uris = msgs.find((m) => m.id === 2).result.resources.map((r: { uri: string }) => r.uri);
     expect(uris).toContain("skill://SKILL.md");
-    expect(uris).toContain("skill://references/eval-playbook.md");
+    expect(uris).toContain("skill://references/methodology.md");
 
     expect(msgs.find((m) => m.id === 3).result.prompts.map((p: { name: string }) => p.name)).toEqual(["evaluate_skill", "write_findings", "judge_dimension"]);
 

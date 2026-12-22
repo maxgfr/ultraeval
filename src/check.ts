@@ -55,7 +55,12 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
     errors.push("findings.json is not valid JSON");
     return { ok: false, errors, warnings, usageError: true };
   }
-  const findings = Array.isArray(doc.findings) ? doc.findings : [];
+  if (!Array.isArray(doc?.findings)) {
+    // Valid JSON of the wrong shape is what a crashed findings stage leaves behind.
+    errors.push('findings.json has no "findings" array — the eval produced no findings record');
+    return { ok: false, errors, warnings };
+  }
+  const findings = doc.findings;
   const liveFindings = findings.filter((finding) => finding.status !== "dismissed");
   const ids = new Set(findings.map((f) => f.id));
 
@@ -201,8 +206,11 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
         // flow always stamps evidenceRef, so this only affects hand-authored
         // ledgers and never weakens coverage on a genuine run).
         let expectedPairs: { claimId: string; evidenceRef: string }[] = [];
+        let beyondCap: typeof expectedPairs = [];
         try {
-          expectedPairs = buildWorklist(runDir).pairs;
+          const all = buildWorklist(runDir, Number.POSITIVE_INFINITY).pairs;
+          expectedPairs = all.slice(0, CAPS.maxVerify);
+          beyondCap = all.slice(CAPS.maxVerify);
         } catch {
           expectedPairs = [];
         }
@@ -213,7 +221,13 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
           if (vr.evidenceRef) pairKeys.add(`${vr.claimId}␟${vr.evidenceRef}`);
           else findingLevel.add(vr.claimId);
         }
-        const uncovered = expectedPairs.filter((p) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}␟${p.evidenceRef}`));
+        const ungraded = (p: { claimId: string; evidenceRef: string }) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}␟${p.evidenceRef}`);
+        const uncovered = expectedPairs.filter(ungraded);
+        const ungradedBeyondCap = beyondCap.filter(ungraded).length;
+        if (ungradedBeyondCap)
+          warnings.push(
+            `${ungradedBeyondCap} cited pair(s) beyond the ${CAPS.maxVerify}-pair cap carry no verdict — this gate does not require one; report them as unverified or re-run verify with a higher --max-verify`,
+          );
         if (uncovered.length) {
           const claims = [...new Set(uncovered.map((p) => p.claimId))];
           errors.push(
@@ -326,6 +340,10 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
   }
 
   // 5. Soft guidance — never fails the gate.
+  if (!liveFindings.length)
+    warnings.push(
+      "no live finding recorded — nothing was grounded; say in SUMMARY.md what was examined, or a stage that produced nothing reads as a clean target",
+    );
   for (const f of findings) {
     if (f.status === "dismissed") continue;
     if (f.status === "open") warnings.push(`${f.id} is still "open" — adjudicate it (confirmed/dismissed) before backlog`);

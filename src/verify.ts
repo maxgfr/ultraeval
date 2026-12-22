@@ -29,12 +29,16 @@ export function buildWorklist(runDir: string, maxVerify: number = CAPS.maxVerify
   const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
   const findings = (doc.findings ?? []).filter((f) => f.status !== "dismissed").sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
   const pairs: VerifyPair[] = [];
+  let beyondCap = 0;
   // One run-scoped read cache shared by resolveEvidence (range-check) and
   // extractContext (digest) so each cited file is read once per worklist build.
   const resolveOpts = { targetAbs: resolveTargetAbs(cfg.targetAbs, cfg.target, runDir), runDir, lineCache: new Map() };
   for (const f of findings) {
     for (const e of f.evidence ?? []) {
-      if (pairs.length >= maxVerify) break;
+      if (pairs.length >= maxVerify) {
+        if (parseEvidenceRef(e.ref).gradeable) beyondCap++;
+        continue;
+      }
       const r = resolveEvidence(e.ref, resolveOpts);
       if (r.kind === "url") continue; // an external URL cannot be graded offline
       // A path ref the engine REFUSES to read (it escapes the target/run dir,
@@ -45,7 +49,7 @@ export function buildWorklist(runDir: string, maxVerify: number = CAPS.maxVerify
       pairs.push({ claimId: f.id, evidenceRef: e.ref, claim: f.statement, digest, verdict: null, note: "" });
     }
   }
-  return { run: runDir, pairs };
+  return { run: runDir, pairs, ...(beyondCap ? { beyondCap } : {}) };
 }
 
 export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
@@ -73,6 +77,7 @@ export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
   // Surface the honeypot count to the caller AFTER writing — the on-disk
   // worklist stays a clean { run, pairs } the skeptic fills in.
   if (planted !== undefined) out.planted = planted;
+  if (full.beyondCap) out.beyondCap = full.beyondCap;
   return out;
 }
 
@@ -178,12 +183,32 @@ export function reduceVerdicts(verdicts: VerdictItem[], findings: Finding[]): Ve
     if (anyRefuted || !anySupport) failures.push(fid);
   }
   const unadjudicated = nonDismissed.filter((id) => !byFinding.has(id));
-  return { ok: failures.length === 0, adjudicated: clean.length, supported, partial, refuted, unsupported, failures, unadjudicated, verdicts: clean };
+  // Nothing graded is not a pass: a skeptic that failed returns its worklist
+  // unfilled, and that used to print PASS and exit 0.
+  return {
+    ok: failures.length === 0 && !unadjudicated.length,
+    adjudicated: clean.length,
+    supported,
+    partial,
+    refuted,
+    unsupported,
+    failures,
+    unadjudicated,
+    verdicts: clean,
+  };
 }
 
-function loadVerdicts(runDir: string, spec: string): VerdictItem[] {
+interface LoadedVerdicts {
+  verdicts: VerdictItem[];
+  ignored: NonNullable<VerifyResult["ignored"]>;
+  overridden: NonNullable<VerifyResult["overridden"]>;
+}
+
+function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
   const files = spec.includes(",") ? spec.split(",").map((s) => s.trim()) : [spec];
   const merged = new Map<string, VerdictItem>();
+  const ignored: LoadedVerdicts["ignored"] = [];
+  const overridden: LoadedVerdicts["overridden"] = [];
   for (const f of files) {
     // Resolve as given (cwd) first, else relative to the run dir — so `--apply
     // verdicts.json` works whether the file sits in cwd or inside the run.
@@ -200,20 +225,34 @@ function loadVerdicts(runDir: string, spec: string): VerdictItem[] {
           `{"pairs":[{"claimId":"F1","evidenceRef":"src/app.ts:42","verdict":"supported|partial|refuted|unsupported","note":"…"}]}`,
       );
     }
-    for (const v of items) merged.set(`${v.claimId}␟${v.evidenceRef ?? ""}`, v);
+    for (const v of items) {
+      const at = { claimId: v.claimId, ...(v.evidenceRef ? { evidenceRef: v.evidenceRef } : {}) };
+      // An unfilled or misspelled row is not a verdict: it must not erase the one
+      // another file carries for the same pair.
+      if (!VALID_VERDICTS.includes(v.verdict)) {
+        if (v.verdict) ignored.push({ ...at, verdict: String(v.verdict) });
+        continue;
+      }
+      const k = `${v.claimId}␟${v.evidenceRef ?? ""}`;
+      const before = merged.get(k);
+      if (before && before.verdict !== v.verdict) overridden.push({ ...at, from: before.verdict, to: v.verdict });
+      merged.set(k, v);
+    }
   }
-  return [...merged.values()];
+  return { verdicts: [...merged.values()], ignored, overridden };
 }
 
 export function applyVerdicts(runDir: string, spec: string): VerifyResult {
   const doc = readJson<FindingsDoc>(join(runDir, "findings.json"));
-  const all = loadVerdicts(runDir, spec);
+  const { verdicts: all, ignored, overridden } = loadVerdicts(runDir, spec);
   const trapIds = loadHoneypotIds(runDir);
   // Honeypot verdicts never reach the findings ledger — they grade the skeptic.
   const result = reduceVerdicts(
     all.filter((v) => !trapIds.has(v.claimId)),
     doc.findings ?? [],
   );
+  if (ignored.length) result.ignored = ignored;
+  if (overridden.length) result.overridden = overridden;
   if (trapIds.size) {
     const graded = all.filter((v) => trapIds.has(v.claimId) && VALID_VERDICTS.includes(v.verdict as Verdict));
     const failed = [...new Set(graded.filter((v) => v.verdict === "supported" || v.verdict === "partial").map((v) => v.claimId))];
@@ -227,12 +266,16 @@ export function applyVerdicts(runDir: string, spec: string): VerifyResult {
 }
 
 export function formatVerifyReport(r: VerifyResult): string {
-  const head = r.ok ? "PASS" : "FAIL";
+  const head = r.ok ? "PASS" : r.failures.length || r.honeypots?.failed.length ? "FAIL" : "INCOMPLETE";
   return [
     `${head}  ${r.adjudicated} adjudicated · ${r.supported} supported · ${r.partial} partial · ${r.refuted} refuted · ${r.unsupported} unsupported`,
     ...(r.honeypots ? [`  honeypots: ${r.honeypots.caught}/${r.honeypots.planted} caught`] : []),
     ...(r.honeypots?.failed ?? []).map((f) => `  ✗ honeypot ${f} graded supported — the skeptic is rubber-stamping; re-verify with a fresh skeptic`),
     ...r.failures.map((f) => `  ✗ ${f} not supported by its evidence`),
+    ...(r.ignored ?? []).map(
+      (v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: "${v.verdict}" is not a verdict (supported|partial|refuted|unsupported) — ignored`,
+    ),
+    ...(r.overridden ?? []).map((v) => `  ! ${v.claimId}${v.evidenceRef ? ` @ ${v.evidenceRef}` : ""}: ${v.from} replaced by ${v.to} from a later file`),
     ...r.unadjudicated.map((f) => `  ! ${f} still unadjudicated`),
   ].join("\n");
 }

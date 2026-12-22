@@ -116,7 +116,7 @@ function fixWorkflow(tasks: FixTask[], runDir: string, engineAbs: string): strin
     `// Parse-safe guard: under plain \`node\` the Workflow-harness globals are absent.`,
     `if (typeof phase === 'undefined') {`,
     `  console.error('fix.workflow.mjs is an optional Claude Code Workflow script, not a plain Node script — agent()/phase()/log() come from the harness.')`,
-    `  console.error('Any host: dispatch a subagent per fix contract under ' + RUN + '/fixes/agents/*.agent.md (see SKILL.md step 6).')`,
+    `  console.error('Any host: dispatch a subagent per fix contract under ' + RUN + '/fixes/agents/*.agent.md (see references/remediation.md).')`,
     `  console.error('Optional — Claude Code: launch it with Workflow({ scriptPath: ' + JSON.stringify(RUN + '/fix.workflow.mjs') + ' })')`,
     `  process.exit(2)`,
     `}`,

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { EvalConfig } from "./types.js";
+import type { EvalConfig, VerifyResult } from "./types.js";
 import { exists, readJson, readText } from "./util.js";
 
 // Where is this run in the pipeline, and what is the EXACT next command?
@@ -60,14 +60,26 @@ function oneshotNextHint(steps: StatusStep[], runDir: string): string {
   return `check --run ${runDir} until exit 0 — then optional: score --run ${runDir}, backlog --run ${runDir} --tdd, or plan --run ${runDir} to upgrade to the full pipeline`;
 }
 
+function verifyIsGreen(runDir: string): boolean {
+  try {
+    return readJson<VerifyResult>(join(runDir, "VERIFY.json")).ok !== false;
+  } catch {
+    return false;
+  }
+}
+
 function nextHint(steps: StatusStep[], runDir: string): string {
   const missing = (stage: string) => steps.some((s) => s.stage === stage && !s.present);
   if (missing("init")) return `init --target <target> --out ${runDir}`;
   if (missing("plan")) return `plan --run ${runDir}`;
-  if (missing("testplan") || missing("findings"))
+  if (missing("findings"))
     return `dispatch the agents/*.md contracts with your host's subagents (or plan --run ${runDir} --eco and follow RUNBOOK.md) — optional, Claude Code: Workflow({ scriptPath: "${runDir}/eval.workflow.mjs" })`;
   if (missing("verify"))
     return `check --run ${runDir} && verify --run ${runDir} --honeypots 3, fill verdicts, then verify --apply and check --semantic --require-verify`;
+  // VERIFY.json exists as soon as verdicts were applied, whatever they said: do
+  // not send anyone to the judges over a red exit gate.
+  if (!verifyIsGreen(runDir))
+    return `check --run ${runDir} --semantic --require-verify — verification is not green yet: dismiss or repair the refuted findings, grade the pending ones, then verify --apply again`;
   if (missing("judge")) return `dispatch the judge panel (agents/judge.md) to append judges.jsonl`;
   if (missing("score")) return `score --run ${runDir} --history`;
   if (missing("backlog")) return `backlog --run ${runDir} --tdd`;

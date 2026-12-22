@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { agentContracts, findingsSchema, runbookMd, testPlanTemplate, workflowScript } from "./templates.js";
-import type { EvalConfig } from "./types.js";
+import { type EvalConfig, JUDGE_LENSES } from "./types.js";
 import { readJson, writeJson, writeText } from "./util.js";
 
 // Emit a ready-to-launch multi-agent Workflow + subagent contracts + templates,
@@ -28,9 +28,10 @@ export function planRun(runDir: string, engineAbs: string, opts: { eco?: boolean
       const { profile: _profile, ...prov } = cfg.provenance;
       cfg = { ...cfg, provenance: prov as EvalConfig["provenance"] };
     }
-    writeJson(join(runDir, "eval.config.json"), cfg);
-    written.push(join(runDir, "eval.config.json"));
   }
+  cfg = { ...cfg, panel: [...JUDGE_LENSES] };
+  writeJson(join(runDir, "eval.config.json"), cfg);
+  written.push(join(runDir, "eval.config.json"));
   // The two entry points are alternatives — remove the counterpart so the run
   // dir never carries both a workflow and a runbook from different invocations.
   if (opts.eco === true) {

@@ -4,7 +4,7 @@ import { type LineCache, readJson, resolveEvidence, resolveTargetAbs, writeJson 
 
 // SARIF 2.1.0 (OASIS) export — lets GitHub code scanning and other standard
 // tooling ingest an eval run directly. Levels map from the codified severities
-// (protocol.md): P0 Critical -> error, P1 Major -> warning, P2 Minor -> note.
+// (references/gate-contract.md): P0 Critical -> error, P1 Major -> warning, P2 Minor -> note.
 
 const LEVEL: Record<Severity, "error" | "warning" | "note"> = { P0: "error", P1: "warning", P2: "note" };
 

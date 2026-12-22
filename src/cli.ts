@@ -56,7 +56,7 @@ Commands:
              Emit BRAINSTORM.todo.md (divergent lenses); --rank folds opportunities.json into findings.json (--check gates them).
   compare  --run <new> --base <old> [--json] [--gate]
              Diff two eval runs -> COMPARE.md (score delta, resolved/introduced/retitled findings).
-             --json prints the result; --gate exits 1 when the score dropped or a new P0 defect appeared.
+             --json prints the result; --gate exits 1 when the score dropped, a new P0 defect appeared, or either run has no findings.json or scorecard.json.
   check    --run <run> [--semantic] [--require-verify] [--strict] [--strict-scope] [--min-findings n] [--coverage-min f] [--json]
              Grounding gate: every finding must resolve to a real file:line in the target (or a run: artifact).
              A file-scoped run (init --scope) also fails findings cited only outside the scope (tag scope-exempt to downgrade to a warning).
@@ -67,7 +67,8 @@ Commands:
              --apply <f1,f2,…> merges sharded verdict files (later files win per claim+evidence pair) — reassembles --shards runs.
              --honeypots plants n trap pairs (ground truth in VERIFY.honeypots.json — never show it to skeptics);
              a trap graded supported OR partial fails --apply and blocks check --require-verify.
-             Worklist mode always exits 0; only --apply can fail.
+             Worklist mode always exits 0; only --apply can fail: on a refuted or unsupported finding, a trap graded
+             supported, or a finding still without a verdict (INCOMPLETE).
   backlog  --run <run> [--tdd] [--out <dir>]
              Emit BACKLOG.json + REMEDIATION.md from confirmed findings; --tdd also writes fixes/FIX-*.md cards.
   fix      --run <run> [--task FIX-XXX] [--workflow]
@@ -82,6 +83,8 @@ Commands:
              Pipeline checklist (which artifacts exist) + the exact next command to run.
   score    --run <run> [--json] [--history [file]]
              Reduce judges.jsonl + config dimensions to a weighted scorecard.json (0-100 + meets-expectations).
+             Exits 2 without judges.jsonl or a readable findings.json. A planned judge that left no verdict keeps
+             meets-expectations false unless runs/budget.md records the cut.
              --history appends a one-line ledger entry; the default file is evals/history.jsonl anchored to the
              TARGET repo's git root (stable across cwds), or under the cwd when the target is not a git repo.
   history  [--run <run>] [--file <f>] [<path>] [--json]
@@ -94,14 +97,14 @@ Commands:
              Self-contained dashboard (index.html + index.md), including the verdict when scorecard.json exists.
              --sarif also writes eval.sarif (SARIF 2.1.0) for code-scanning ingestion.
   clean    --run <run> [--all]
+             Remove derived gate/render artifacts (keeps deliverables); --all removes the whole run.
   mcp      [--transport stdio|http] [--run <run>] [--allow-write] [--port <n>] [--bind <addr>]
            [--allow-origin <o,...>] [--allow-remote] [--max-response-bytes <n>]
            Serve the evaluation over the Model Context Protocol, so any MCP host
            (Claude Code, Codex, OpenCode, Cursor, Zed, Claude Desktop) gets the tools, the workflows as prompts,
            and SKILL.md + references/ as resources. Read-only unless --allow-write.
-             Remove derived gate/render artifacts (keeps deliverables); --all removes the whole run.
 
-  help | --help | -h        version | --version | -v
+  help [<command>] | <command> --help | --help | -h        version | --version | -v
 
 Exit codes: 0 = ok / gate passed · 1 = gate failed · 2 = usage or runtime error.
   Exit 1 comes from: check · verify --apply · compare --gate · verify-fix · brainstorm --rank --check.
@@ -110,6 +113,16 @@ Exit codes: 0 = ok / gate passed · 1 = gate failed · 2 = usage or runtime erro
 // COMMAND_FLAGS (the per-command allow-list rejectUnknownFlags enforces) is
 // derived from FLAG_SPEC in cliargs.ts alongside the parser's VALUE_FLAGS, so a
 // typo'd or value-flag drift between the two registries is now impossible.
+
+// The entry of one command, cut out of HELP so the two can never disagree.
+export function commandHelp(cmd: string): string | undefined {
+  const body = (HELP.split("\nCommands:\n")[1] ?? "").split("\n\n  help ")[0] ?? "";
+  const lines = body.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`  ${cmd} `));
+  if (start < 0) return undefined;
+  const length = lines.slice(start + 1).findIndex((l) => /^ {2}[a-z]/.test(l));
+  return `${lines.slice(start, length < 0 ? undefined : start + 1 + length).join("\n")}\n\nExit codes: 0 = ok / gate passed · 1 = gate failed · 2 = usage or runtime error. \`help\` lists every command.`;
+}
 
 // Smallest edit distance for the did-you-mean hint.
 function editDistance(a: string, b: string): number {
@@ -321,6 +334,8 @@ function cmdVerify(args: Args): void {
     const planted = todo.planted ?? 0;
     const hp = honeypots ? ` (incl. ${planted} honeypot(s))` : "";
     console.log(`ultraeval verify: ${todo.pairs.length} pair(s)${hp} -> ${run}/${todoName} (fill verdicts, then --apply <file>)`);
+    if (todo.beyondCap)
+      console.log(`  ! ${todo.beyondCap} more cited pair(s) lie beyond the cap and will not be graded — raise --max-verify, or report them as unverified`);
     if (honeypots && planted < honeypots)
       console.log(
         planted === 0
@@ -373,7 +388,9 @@ function cmdHistory(args: Args): void {
   const explicit = str(args.file) || args._[1];
   const file = explicit || (run ? defaultLedgerPath(run) : undefined);
   if (!file) throw new Error("history requires a ledger path, --file <f>, or --run <run> (to locate the default ledger)");
-  const entries = readHistory(file);
+  const corrupt: number[] = [];
+  const entries = readHistory(file, corrupt);
+  if (corrupt.length) console.error(`ultraeval history: ${file} line(s) ${corrupt.join(", ")} are not valid JSON — those runs are missing from this trend`);
   if (args.json) {
     console.log(JSON.stringify(entries, null, 2));
     return;
@@ -536,7 +553,8 @@ async function main(): Promise<void> {
   }
   // Explicit help (`help`, `--help`, `-h`) is success: help on stdout, exit 0.
   if (args.help || cmd === "help") {
-    console.log(HELP);
+    const topic = cmd === "help" ? args._[1] : cmd;
+    console.log((topic && commandHelp(topic === "orchestrate" ? "plan" : topic)) || HELP);
     return;
   }
   // A bare invocation with no subcommand is a usage error, not success: help on

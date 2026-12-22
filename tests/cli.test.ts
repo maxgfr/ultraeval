@@ -266,6 +266,7 @@ describe("cli — score --history anchors the default ledger to the target repo,
       }),
     );
     writeFileSync(join(runDir, "judges.jsonl"), '{"dimensionScores":[{"id":"security","score":5}],"meetsExpectations":true,"calibration":{"passed":true}}\n');
+    writeFileSync(join(runDir, "findings.json"), JSON.stringify({ findings: [] })); // `score` needs the findings record
     // Invoke from a THIRD, unrelated cwd — the ledger must NOT follow it.
     const cwd = mkdtempSync(join(tmpdir(), "ue-cwd-"));
     tmps.push(cwd);

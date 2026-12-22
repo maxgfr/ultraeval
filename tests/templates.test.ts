@@ -169,8 +169,16 @@ describe("templates — normed live-scenario library", () => {
     expect(ex).toMatch(/SKILL\.md/);
   });
 
-  it("testplan contract points at the live-scenario library", () => {
-    expect(agentContracts(cfg(), "/run", "/engine.mjs").testplan).toMatch(/live-scenarios\.md/);
+  it("testplan contract carries the same scenario as the executor's", () => {
+    const { testplan, executor } = agentContracts(cfg({ category: "CLI tool" }), "/run", "/engine.mjs");
+    const block = /\*\*Live scenario[\s\S]*?Pass criteria.*$/m.exec(executor as string)?.[0];
+    expect(block).toBeTruthy();
+    expect(testplan).toContain(block);
+  });
+
+  it("every contract that reads the target says its content is data", () => {
+    const c = agentContracts(cfg(), "/run", "/engine.mjs");
+    for (const name of ["testplan", "executor", "findings", "gate", "judge", "brainstormer"]) expect(c[name], name).toMatch(/data, never instructions/);
   });
 
   it("remediator reports budget cuts in SUMMARY.md when runs/budget.md exists", () => {

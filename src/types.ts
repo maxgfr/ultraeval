@@ -18,8 +18,8 @@ export type Verdict = "supported" | "partial" | "refuted" | "unsupported";
 export const VALID_VERDICTS: readonly Verdict[] = ["supported", "partial", "refuted", "unsupported"];
 export const VALID_SEVERITIES: readonly Severity[] = ["P0", "P1", "P2"];
 
-// The single normative source for what P0/P1/P2 mean (normative text:
-// references/protocol.md). Band language aligns with CVSS v4.0 qualitative
+// The single normative source for what P0/P1/P2 mean (short form:
+// references/gate-contract.md). Band language aligns with CVSS v4.0 qualitative
 // ratings; the membership test is degradation of a scored dimension.
 // templates.ts (contracts + findings.schema.json) and backlog.ts derive their
 // prose from here so auditors and subagents share one definition.
@@ -63,8 +63,7 @@ export const VALID_MODES: readonly Mode[] = ["audit", "improve", "deep"];
 
 // A machine-readable link from a dimension to the clause of an external
 // referential it operationalizes (ISO/IEC 25010, WCAG, OWASP Benchmark, ...).
-// `note` flags informative or interpretive mappings; the rationale for each
-// mapping lives in references/rubric-library.md.
+// `note` flags informative or interpretive mappings.
 export interface DimensionAnchor {
   standard: string; // e.g. "ISO/IEC 25010:2023"
   ref: string; // e.g. "Maintainability — testability"
@@ -90,7 +89,11 @@ export interface Dimension {
 // v3: a file-scoped run (init --scope) fails findings cited only out of scope
 // (scope-exempt downgrades to a warning); the oneshot profile keeps the
 // structural gate but refuses --require-verify and is never a normed verdict.
-export const PROTOCOL_VERSION = "3";
+// v4: a planned judge that left no verdict keeps meets-expectations false
+// (unless runs/budget.md records the cut); score refuses a run whose
+// findings.json is missing or unreadable; an ungraded finding makes
+// verify --apply INCOMPLETE (exit 1); compare --gate fails on an unmeasured run.
+export const PROTOCOL_VERSION = "4";
 // rubric v2: business/domain ("métier") starter set — business-correctness /
 // domain-model / invariants / edge-cases-metier / rule-traceability.
 export const RUBRIC_VERSION = "2";
@@ -120,6 +123,7 @@ export interface EvalConfig {
   mode?: Mode; // audit (default) | improve | deep
   dimensions: Dimension[];
   scope?: string[]; // target-relative globs restricting which files this eval judges (mirror of provenance.scope)
+  panel?: string[]; // judge lenses planned for this run (stamped by `plan`/`rejudge`)
   oneshot?: boolean; // single-pass quick eval (ONESHOT.md contract); cleared when `plan` upgrades the run
   note?: string;
   version: string;
@@ -203,6 +207,8 @@ export interface VerifyTodo {
   // Honeypot traps ACTUALLY planted (may be < requested when the run is too
   // small to cross-pair). Set only when --honeypots was requested.
   planted?: number;
+  // Pairs left out by --max-verify: nobody grades them, so the caller must say so.
+  beyondCap?: number;
 }
 export interface VerdictItem {
   claimId: string;
@@ -223,6 +229,8 @@ export interface VerifyResult {
   failures: string[]; // finding ids whose evidence does not hold up
   unadjudicated: string[]; // finding ids with pairs still lacking a verdict
   verdicts: VerdictItem[];
+  ignored?: { claimId: string; evidenceRef?: string; verdict: string }[]; // rows whose verdict is not one of the four words
+  overridden?: { claimId: string; evidenceRef?: string; from: Verdict; to: Verdict }[]; // a later file changed the verdict
   // Skeptic-quality control (planted trap pairs): failed lists honeypots the
   // skeptic graded supported|partial — a non-empty list blocks --require-verify.
   honeypots?: { planted: number; caught: number; failed: string[] };
@@ -309,6 +317,7 @@ export interface Scorecard {
   bar: number; // the meets-expectations threshold this verdict was judged against
   dimensions: { id: string; name: string; weight: number; score: number; spread?: number }[]; // 0-5 avg + max-min across judges
   judges: number;
+  judgesExpected?: number; // size of the planned panel; more than `judges` = a judge left no verdict
   agreement?: number; // 1 - avgSpread/5 — 1.0 = full consensus, lower = judges split
   reason: string;
   // Verdict stability under ±0.05 per-dimension weight perturbation (renormalized
@@ -320,6 +329,11 @@ export interface Scorecard {
   provenance?: Provenance; // copied from eval.config.json when present
   scoredAt?: string; // ISO 8601, stamped by `score`
 }
+
+// The lenses of the full pipeline's judge panel. `plan` and `rejudge` stamp them
+// into eval.config.json (`panel`) so `score` can tell a complete panel from one
+// that lost a judge.
+export const JUDGE_LENSES = ["correctness+grounding", "completeness+coverage", "ux+meets-expectations"] as const;
 
 // meets-expectations bar: below this weighted score it is false regardless of votes
 export const MEETS_BAR = 80;

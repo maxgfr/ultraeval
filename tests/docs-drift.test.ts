@@ -4,14 +4,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { defaultDimensions } from "../src/rubrics.js";
-import { LIVE_SCENARIOS } from "../src/templates.js";
+import { commandHelp } from "../src/cli.js";
+import { FLAG_SPEC } from "../src/cliargs.js";
 import { SEVERITY_DEFS, VALID_SEVERITIES } from "../src/types.js";
 
-// The references are meant to be NORMATIVE — protocol.md literally says the
-// severity table and SEVERITY_DEFS "MUST stay in sync". That was prose, so
-// three doc<->code duplications drifted unnoticed. These tests make the
-// normativity executable: change one side without the other and the build
-// fails. A reference nobody enforces is decoration.
+// What the references repeat from the code is compared with the code here, so
+// that changing one side without the other fails the build.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SKILL_DIR = join(ROOT, "skills", "ultraeval");
@@ -41,161 +39,43 @@ function tableUnder(md: string, heading: string): string[][] {
   return rows.slice(1); // drop the header row
 }
 
-describe("docs drift — rubric-library.md vs src/rubrics.ts", () => {
-  // heading -> the defaultDimensions() call the table claims to document
-  const SETS: [string, "skill" | "codebase", string][] = [
-    ["## Agent skill (kind = skill)", "skill", ""],
-    ["## Codebase / library (kind = codebase)", "codebase", ""],
-    ["## Security / SAST", "codebase", "security"],
-    ["## Requirements / PRD / SRD", "codebase", "requirements"],
-    ['## Business / domain — "métier"', "codebase", "métier"],
-    ["## Research / RAG / doc tool", "codebase", "research"],
+describe("docs drift — methodology.md vs src/rubrics.ts", () => {
+  // `init` writes ids, weights and standards into the run, so the page does not
+  // repeat them. What it owes is a way to measure every dimension a run can carry.
+  const CATEGORIES: [string, "skill" | "codebase", string][] = [
+    ["## Skill", "skill", ""],
+    ["## Codebase", "codebase", ""],
+    ["## Security tool", "codebase", "security"],
+    ["## Requirements", "codebase", "requirements"],
+    ["## Métier", "codebase", "métier"],
+    ["## Research", "codebase", "research"],
   ];
-
-  for (const [heading, kind, category] of SETS) {
-    it(`${heading.replace("## ", "")} documents the shipped ids and weights`, () => {
-      const dims = defaultDimensions(kind, category);
-      const rows = tableUnder(ref("rubric-library.md"), heading);
-      expect(rows.map((r) => r[0])).toEqual(dims.map((d) => d.id));
-      // the doc writes weights as .30, the engine as 0.3
-      expect(rows.map((r) => Number(r[2]))).toEqual(dims.map((d) => d.weight));
+  for (const [heading, kind, category] of CATEGORIES)
+    it(`${heading.replace("## ", "")} has one measured row per shipped dimension`, () => {
+      const rows = tableUnder(ref("methodology.md"), heading);
+      expect(rows.map((r) => r[0]?.replaceAll("`", ""))).toEqual(defaultDimensions(kind, category).map((d) => d.id));
+      for (const r of rows) expect(r[2]?.split(" / ").length, `${r[0]} needs anchors at 0, 3 and 5`).toBeGreaterThanOrEqual(3);
     });
-  }
 
-  it("the flavour categories document exactly the dimensions they append to the base", () => {
+  it("covers exactly the dimensions the web and CLI categories add to the base", () => {
     const base = defaultDimensions("codebase", "").map((d) => d.id);
-    for (const [heading, category] of [
-      ["**Web / frontend** — base **+**:", "web app"],
-      ["**CLI** — base **+**:", "CLI"],
-    ] as const) {
-      const added = defaultDimensions("codebase", category).filter((d) => !base.includes(d.id));
-      const rows = tableUnder(ref("rubric-library.md"), heading);
-      expect(rows.map((r) => r[0])).toEqual(added.map((d) => d.id));
-      expect(rows.map((r) => Number(r[2]))).toEqual(added.map((d) => d.weight));
-    }
+    const added = ["web app", "CLI"].flatMap((c) => defaultDimensions("codebase", c).filter((d) => !base.includes(d.id)));
+    expect(tableUnder(ref("methodology.md"), "## Added for web and CLI").map((r) => r[0]?.replaceAll("`", ""))).toEqual(added.map((d) => d.id));
   });
 
-  it("every documented dimension names at least one referential", () => {
-    const md = ref("rubric-library.md");
-    for (const [heading, kind, category] of SETS) {
-      for (const row of tableUnder(md, heading)) {
-        expect(row[3], `${category || kind} / ${row[0]} has an empty anchor cell`).toBeTruthy();
-      }
-    }
+  it("every shipped dimension names at least one standard in the run", () => {
+    for (const [, kind, category] of CATEGORIES)
+      for (const d of defaultDimensions(kind, category)) expect(d.anchors?.length, `${category || kind} / ${d.id}`).toBeGreaterThan(0);
   });
 });
 
-describe("docs drift — live-scenarios.md vs templates.ts LIVE_SCENARIOS", () => {
-  // "## Security / SAST" -> "security", "## Business / métier" -> "business"
-  const keyOf = (heading: string): string =>
-    heading
-      .replace(/^##\s+/, "")
-      .split(" / ")[0]
-      ?.trim()
-      .toLowerCase() ?? "";
-  const headings = ref("live-scenarios.md")
-    .split("\n")
-    .filter((l) => l.startsWith("## "));
-
-  it("documents exactly the categories the executor contract can embed", () => {
-    expect(headings.map(keyOf).sort()).toEqual(Object.keys(LIVE_SCENARIOS).sort());
-  });
-
-  it("every category block defines all five normed fields", () => {
-    const md = ref("live-scenarios.md");
-    const blocks = md.split(/^## /m).slice(1);
-    for (const block of blocks) {
-      const name = block.split("\n")[0];
-      for (const label of ["Golden path", "Error path", "Help contract", "Expected artifact", "Pass criteria"]) {
-        expect(block, `${name} is missing "${label}"`).toContain(`**${label}**`);
-      }
-    }
-  });
-
-  // Matching category names and field labels only proves the two sides have the
-  // same SHAPE. templates.ts calls itself the doc's "compact twin", so the
-  // substance has to agree too: rewording one side's scenario without the other
-  // is how an executor ends up running something the doc never described.
-  // Overlap is 100% today across all 40 fields, so 0.75 leaves room for honest
-  // rewording while still catching a substantive rewrite of either side.
-  it("each scenario's substance survives on both sides (compact twin, not a fork)", () => {
-    const blocks = new Map<string, string>();
-    for (const b of ref("live-scenarios.md").split(/^## /m).slice(1)) {
-      const head = b.split("\n")[0] ?? "";
-      blocks.set(head.split(" / ")[0]?.trim().toLowerCase() ?? "", b.toLowerCase());
-    }
-    // Common English glue carries no scenario meaning — comparing it would
-    // manufacture agreement between two blocks that actually diverged.
-    const GLUE = new Set([
-      "that",
-      "this",
-      "with",
-      "from",
-      "then",
-      "than",
-      "when",
-      "which",
-      "their",
-      "there",
-      "every",
-      "under",
-      "after",
-      "before",
-      "should",
-      "would",
-      "could",
-      "about",
-      "other",
-      "against",
-      "being",
-      "because",
-      "while",
-      "where",
-      "those",
-      "these",
-      "into",
-      "also",
-      "must",
-      "only",
-      "just",
-      "each",
-      "both",
-      "same",
-      "such",
-      "more",
-      "most",
-      "some",
-      "have",
-      "been",
-      "does",
-      "done",
-    ]);
-    const significant = (s: string): string[] => [...new Set(s.toLowerCase().match(/[a-z]{5,}/g) ?? [])].filter((w) => !GLUE.has(w));
-
-    for (const [category, scenario] of Object.entries(LIVE_SCENARIOS)) {
-      const block = blocks.get(category);
-      expect(block, `live-scenarios.md has no block for the "${category}" scenario`).toBeTruthy();
-      for (const [field, text] of Object.entries(scenario)) {
-        const words = significant(text as string);
-        const missing = words.filter((w) => !(block as string).includes(w));
-        const overlap = (words.length - missing.length) / words.length;
-        expect(
-          overlap,
-          `live-scenarios.md "${category}" has drifted from LIVE_SCENARIOS.${field} — the doc never mentions: ${missing.join(", ")}`,
-        ).toBeGreaterThanOrEqual(0.75);
-      }
-    }
-  });
-});
-
-describe("docs drift — protocol.md severity table vs SEVERITY_DEFS", () => {
-  it("documents every severity with the codified label and CVSS band", () => {
-    const rows = tableUnder(ref("protocol.md"), "## Severities (normative definitions)");
+describe("docs drift — gate-contract.md severity table vs SEVERITY_DEFS", () => {
+  it("documents every severity with the codified label", () => {
+    const rows = tableUnder(ref("gate-contract.md"), "## Severity");
     expect(rows.map((r) => r[0])).toEqual([...VALID_SEVERITIES]);
     for (const row of rows) {
       const def = SEVERITY_DEFS[row[0] as keyof typeof SEVERITY_DEFS];
       expect(row[1]).toBe(def.label);
-      expect(row[2]).toBe(def.cvssBand);
     }
   });
 });
@@ -213,7 +93,6 @@ describe("docs drift — the engine surface is documented in the skill", () => {
 
   const help = execFileSync("node", [BUNDLE, "--help"], { encoding: "utf8" });
 
-  // Meta flags every CLI has; documenting them would be noise.
   // The `mcp` surface is exempt on the same reasoning that motivates this
   // whole suite. It exists because a command or flag the agent cannot see is
   // one it cannot use — but the agent driving SKILL.md uses the CLI, and
@@ -223,7 +102,6 @@ describe("docs drift — the engine surface is documented in the skill", () => {
   // someone wiring up an MCP client actually looks.
   const MCP_ONLY_FLAGS = ["--transport", "--port", "--bind", "--allow-origin", "--max-response-bytes", "--allow-write", "--allow-remote"];
   const MCP_ONLY_COMMANDS = ["mcp"];
-  const EXEMPT = new Set(["--help", "--version", ...MCP_ONLY_FLAGS]);
 
   it("every command the engine advertises appears in the skill docs", () => {
     const commands = help
@@ -235,11 +113,16 @@ describe("docs drift — the engine surface is documented in the skill", () => {
     expect(missing, `commands in --help but not in SKILL.md/references: ${missing.join(", ")}`).toEqual([]);
   });
 
-  it("every flag the engine advertises appears in the skill docs", () => {
-    const flags = [...new Set(help.match(/--[a-z][a-z0-9-]*/g) ?? [])].filter((f) => !EXEMPT.has(f));
-    expect(flags.length).toBeGreaterThan(20); // the extractor still works
-    const missing = flags.filter((f) => !shipped.includes(f));
-    expect(missing, `flags in --help but not in SKILL.md/references: ${missing.join(", ")}`).toEqual([]);
+  // The skill sends its reader to `<command> --help` instead of listing every
+  // flag, so that is where each flag the parser accepts has to be.
+  it("every flag a command accepts is in that command's help", () => {
+    for (const [cmd, flags] of Object.entries(FLAG_SPEC)) {
+      if (cmd === "orchestrate") continue; // alias, documented under `plan`
+      const text = commandHelp(cmd) ?? "";
+      const missing = Object.keys(flags).filter((f) => !text.includes(`--${f}`));
+      expect(missing, `${cmd} --help does not mention: ${missing.join(", ")}`).toEqual([]);
+    }
+    expect(shipped).toContain("--help");
   });
 
   it("keeps the MCP surface out of the skill docs, not merely absent from them", () => {

@@ -74,17 +74,17 @@ describe("generated contracts — anchored referentials", () => {
   });
 
   it("the judge contract instructs scoring against the anchored referential", () => {
-    expect(agentContracts(cfg, "/run", "/engine").judge).toMatch(/anchored referential/);
+    expect(agentContracts(cfg, "/run", "/engine").judge).toMatch(/against the standard its `anchors` names/);
   });
 
   it("the remediator contract defers the verdict to `score` instead of hand-averaging overalls", () => {
     const text = agentContracts(cfg, "/run", "/engine").remediator;
     expect(text).not.toMatch(/average the overalls/);
-    expect(text).toMatch(/do not hand-average/);
+    expect(text).toMatch(/never average by hand/i);
   });
 
   it("the executor contract carries the sandbox warning for untrusted targets", () => {
-    expect(agentContracts(cfg, "/run", "/engine").executor).toMatch(/sandbox untrusted/i);
+    expect(agentContracts(cfg, "/run", "/engine").executor).toMatch(/only for code the user trusts, or in a sandbox/);
   });
 
   it("the executor contract warns that run-dir helper scripts inherit the repo's module type", () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { num, parse, str } from "../src/cliargs.js";
 
 // Direct unit tests for the CLI arg parser. parse() carries non-obvious
-// semantics (VALUE_FLAGS consuming the next token even when it is another flag,
+// semantics (VALUE_FLAGS consuming the next token,
 // OPTIONAL_VALUE_FLAGS' lookahead) that only e2e tests brushed against. These
 // pin them so a regression that changes every command at once is caught.
 
@@ -13,14 +13,12 @@ describe("cliargs — parse()", () => {
     expect(a._).toEqual([]);
   });
 
-  it("a VALUE_FLAG consumes the next token EVEN when it is another flag", () => {
-    const a = parse(["--target", "--out"]);
-    expect(a.target).toBe("--out"); // --out swallowed as --target's value
-    expect(a.out).toBeUndefined();
-  });
-
-  it("a VALUE_FLAG at the end of argv yields an empty string", () => {
-    expect(parse(["--run"]).run).toBe("");
+  // Both used to be accepted: `verify --run r --apply` then ran worklist mode,
+  // overwrote the filled VERIFY.todo.json and exited 0, and `check
+  // --coverage-min` ran with the default the user meant to change.
+  it("a VALUE_FLAG whose value is missing is a usage error, at the end of argv or before another flag", () => {
+    expect(() => parse(["--run"])).toThrow(/--run needs a value/);
+    expect(() => parse(["--target", "--out"])).toThrow(/--target needs a value/);
   });
 
   it("an OPTIONAL_VALUE_FLAG takes a following non-flag value", () => {

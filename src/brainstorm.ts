@@ -73,7 +73,9 @@ export interface RankResult {
 export function rankBrainstorm(runDir: string): RankResult {
   const oppsPath = join(runDir, "opportunities.json");
   if (!exists(oppsPath)) throw new Error("no opportunities.json — fill the BRAINSTORM.todo.md worklist first");
-  const opps = readJson<{ opportunities?: Opportunity[] }>(oppsPath).opportunities ?? [];
+  const raw = readJson<{ opportunities?: Opportunity[] } | Opportunity[]>(oppsPath);
+  const opps = Array.isArray(raw) ? raw : raw?.opportunities;
+  if (!Array.isArray(opps)) throw new Error('opportunities.json has no "opportunities" array — expected {"opportunities":[...]} or a bare array');
   const doc: FindingsDoc = exists(join(runDir, "findings.json")) ? readJson<FindingsDoc>(join(runDir, "findings.json")) : { findings: [] };
 
   let maxN = 0;

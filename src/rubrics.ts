@@ -3,12 +3,12 @@ import { categoryKey } from "./util.js";
 
 // Starter evaluation dimensions. `defaultDimensions` picks a set from the target
 // KIND, then specializes by CATEGORY using the tweaks documented in
-// references/rubric-library.md. The research stage refines weights/anchors; the
+// references/methodology.md. The research stage refines weights/anchors; the
 // score command normalizes by total weight, so sets need not sum to exactly 1.
 //
 // Every dimension carries machine-readable `anchors` tracing it to the clause of
-// an external referential it operationalizes (rationale per mapping in
-// references/rubric-library.md; normative rules in references/protocol.md).
+// an external referential it operationalizes (it may be refined with a
+// reason, never dropped).
 
 const iso25010 = (ref: string, note?: string): DimensionAnchor => ({ standard: "ISO/IEC 25010:2023", ref, ...(note ? { note } : {}) });
 const iso25059 = (ref: string): DimensionAnchor => ({ standard: "ISO/IEC 25059:2023", ref });

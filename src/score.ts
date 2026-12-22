@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CALIBRATION_FIXTURE, MAX_DIMENSION_SCORE, MEETS_BAR } from "./types.js";
+import { CALIBRATION_FIXTURE, MAX_DIMENSION_SCORE, MEETS_BAR, VALID_SEVERITIES } from "./types.js";
 import type { EvalConfig, FindingsDoc, JudgeLine, Scorecard } from "./types.js";
 import { exists, readJson, readText, resolveTargetAbs, writeJson } from "./util.js";
 
@@ -90,7 +90,7 @@ export function isCalibrated(cal: JudgeLine["calibration"]): boolean {
   });
 }
 
-export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: FindingsDoc): Scorecard {
+export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: FindingsDoc, opts: { panelCutRecorded?: boolean } = {}): Scorecard {
   // Public entry point: an MCP/library consumer must not be able to bypass the
   // rubric check by calling computeScore with hand-built verdicts.
   validateJudges(cfg, judges);
@@ -126,7 +126,14 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   // author, high agreement is self-consistency, not consensus — flag it.
   const authors = judges.map((j) => j.author).filter((a): a is string => typeof a === "string" && a.length > 0);
   const judgesIndependent = judges.length > 1 && authors.length === judges.length ? new Set(authors).size > 1 : undefined;
-  const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto;
+  // A planned judge that crashed leaves no line, and a missing line reads exactly
+  // like a smaller panel. Any single "no" caps the verdict, so an absent judge
+  // may be the dissent: the panel cannot green-light until it is complete, or
+  // until the cut is owned in runs/budget.md.
+  const expected = cfg.panel?.length;
+  const missingJudges = expected !== undefined && judges.length > 0 ? Math.max(0, expected - judges.length) : 0;
+  const panelVeto = missingJudges > 0 && !opts.panelCutRecorded;
+  const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto && !panelVeto;
   const meetsExpectations = meetsBase && overall >= bar;
 
   // Verdict stability: nudge each weight by ±0.05 (renormalized, like the real
@@ -144,9 +151,11 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
       ? "a judge ruled it does not meet expectations"
       : calibrationVeto
         ? "no judge passed calibration on the golden fixture — an uncalibrated panel cannot green-light the verdict"
-        : overall < bar
-          ? `weighted score ${overall} is below the ${bar} bar`
-          : `no P0, judges agree, score ${overall} >= ${bar}`;
+        : panelVeto
+          ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl — dispatch the missing judge(s), or record the cut in runs/budget.md`
+          : overall < bar
+            ? `weighted score ${overall} is below the ${bar} bar`
+            : `no P0, judges agree, score ${overall} >= ${bar}`;
   return {
     overall,
     maxScore: 100,
@@ -154,6 +163,7 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
     bar,
     dimensions,
     judges: judges.length,
+    ...(missingJudges ? { judgesExpected: expected } : {}),
     ...(agreement !== undefined ? { agreement } : {}),
     reason,
     sensitivity,
@@ -162,13 +172,29 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   };
 }
 
+function readFindings(runDir: string): FindingsDoc {
+  const p = join(runDir, "findings.json");
+  if (!exists(p)) throw new Error("no findings.json — the verdict depends on the live P0 findings; run the Findings stage and `check` first");
+  const doc = readJson<FindingsDoc>(p);
+  if (!Array.isArray(doc?.findings)) throw new Error('findings.json has no "findings" array — run `check --run <run>` and repair it before scoring');
+  for (const f of doc.findings)
+    if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
+      throw new Error(
+        `findings.json: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) — run \`check\` and repair it before scoring`,
+      );
+  return doc;
+}
+
 export function scoreRun(runDir: string): Scorecard {
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
-  const doc = exists(join(runDir, "findings.json")) ? readJson<FindingsDoc>(join(runDir, "findings.json")) : { findings: [] };
   const judges = readJudges(runDir);
   // A 0-judge panel must never quietly become a plausible 0/100 scorecard.
   if (!judges.length) throw new Error("no judge verdicts in judges.jsonl — the Judge phase has not run; dispatch judges (agents/judge.md) first");
-  const sc = computeScore(cfg, judges, doc);
+  // A live P0 caps the verdict, so a findings record that is absent or unreadable
+  // must stop the score: read as "no findings", it would lift that cap.
+  const doc = readFindings(runDir);
+  const budget = join(runDir, "runs", "budget.md");
+  const sc = computeScore(cfg, judges, doc, { panelCutRecorded: exists(budget) && /judge/i.test(readText(budget)) });
   if (cfg.provenance) sc.provenance = cfg.provenance;
   // A one-shot scorecard is indicative (single pass, usually a self-judge) —
   // stamp it so trends and comparisons can tell the two rigor levels apart.
@@ -247,20 +273,22 @@ export function defaultLedgerPath(runDir: string): string {
 
 // Read the score-trend ledger back (the inverse of appendHistory). A missing
 // ledger is not an error — it just means no run has recorded a trend yet.
-export function readHistory(file: string): HistoryEntry[] {
+// A corrupt line never crashes the reader; its number goes to `corrupt` so the
+// caller can say that a run is missing from the trend.
+export function readHistory(file: string, corrupt: number[] = []): HistoryEntry[] {
   if (!exists(file)) return [];
-  return readText(file)
+  const out: HistoryEntry[] = [];
+  readText(file)
     .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
+    .forEach((l, i) => {
+      if (!l.trim()) return;
       try {
-        return JSON.parse(l) as HistoryEntry;
+        out.push(JSON.parse(l) as HistoryEntry);
       } catch {
-        return null; // a corrupt line must never crash the reader
+        corrupt.push(i + 1);
       }
-    })
-    .filter((x): x is HistoryEntry => x !== null);
+    });
+  return out;
 }
 
 // A compact human trend: one row per scored run (date · short sha · overall vs
@@ -291,7 +319,7 @@ export function formatHistory(entries: HistoryEntry[], file: string): string {
 }
 
 export function formatScore(sc: Scorecard): string {
-  const head = `${sc.meetsExpectations ? "MEETS" : "BELOW"} expectations — ${sc.overall}/100 (${sc.judges} judge${sc.judges === 1 ? "" : "s"}${sc.judgesCalibrated ? `, ${sc.judgesCalibrated} calibrated` : ""})`;
+  const head = `${sc.meetsExpectations ? "MEETS" : "BELOW"} expectations — ${sc.overall}/100 (${sc.judges}${sc.judgesExpected ? ` of ${sc.judgesExpected}` : ""} judge${sc.judges === 1 && !sc.judgesExpected ? "" : "s"}${sc.judgesCalibrated ? `, ${sc.judgesCalibrated} calibrated` : ""})`;
   const lines = [head, ...sc.dimensions.map((d) => `  ${d.score.toFixed(1)}/5  ${d.name} (w=${d.weight})`), `  -> ${sc.reason}`];
   if (sc.sensitivity) {
     lines.push(

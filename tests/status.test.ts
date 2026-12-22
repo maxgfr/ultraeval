@@ -57,6 +57,13 @@ describe("status — pipeline state + next command", () => {
     expect(statusRun(run).next).toMatch(/render|fix/);
   });
 
+  it("does not send anyone to the judges while verification is red", () => {
+    const run = tmp();
+    seed(run, ["eval.config.json", "agents/executor.md", "eval.workflow.mjs", "findings.json"]);
+    writeFileSync(join(run, "VERIFY.json"), JSON.stringify({ ok: false, failures: ["F1"] }));
+    expect(statusRun(run).next).toMatch(/not green yet/);
+  });
+
   it("formatStatus prints one line per artifact and the next hint", () => {
     const run = tmp();
     seed(run, ["eval.config.json"]);

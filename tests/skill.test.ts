@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SKILL_DIR = join(ROOT, "skills", "ultraeval");
+const REFS = join(SKILL_DIR, "references");
 const raw = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
 const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
 
@@ -17,48 +18,80 @@ describe("SKILL.md packaging", () => {
     expect(fm?.[1]?.match(/^name:\s*(.+)$/m)?.[1]?.trim()).toBe("ultraeval");
   });
 
-  it("description is present and <= 1000 chars (matcher headroom)", () => {
+  it("description is present and <= 400 chars", () => {
     const desc = (fm?.[1]?.match(/^description:\s*(.+)$/m)?.[1] ?? "").trim().replace(/^["']|["']$/g, "");
     expect(desc.length).toBeGreaterThan(0);
-    expect(desc.length).toBeLessThanOrEqual(1000);
+    expect(desc.length).toBeLessThanOrEqual(400);
   });
 
-  it("every reference SKILL.md links actually ships", () => {
-    for (const m of raw.matchAll(/references\/[A-Za-z0-9_./-]+\.md/g)) {
-      expect(existsSync(join(SKILL_DIR, m[0]))).toBe(true);
+  // The body is loaded on every use: detail belongs in a reference, read when needed.
+  it("stays small: SKILL.md <= 10 kB, each reference <= 10 kB, 40 kB in all", () => {
+    const size = (p: string): number => readFileSync(p).length;
+    expect(size(join(SKILL_DIR, "SKILL.md"))).toBeLessThanOrEqual(10_000);
+    const refs = readdirSync(REFS).map((f) => ({ f, n: size(join(REFS, f)) }));
+    for (const { f, n } of refs) expect(n, f).toBeLessThanOrEqual(10_000);
+    expect(refs.reduce((a, r) => a + r.n, 0)).toBeLessThanOrEqual(40_000);
+  });
+
+  it("every relative link in SKILL.md and the references ships, and every reference is linked from SKILL.md or another", () => {
+    const linked = new Set<string>();
+    for (const [file, dir] of [
+      ["SKILL.md", SKILL_DIR],
+      ...readdirSync(REFS)
+        .filter((f) => f.endsWith(".md"))
+        .map((f) => [`references/${f}`, REFS]),
+    ] as [string, string][]) {
+      for (const m of readFileSync(join(SKILL_DIR, file), "utf8").matchAll(/\]\((?!https?:)([^)#]+)/g)) {
+        const target = join(dir, m[1] as string);
+        expect(existsSync(target), `${file} links ${m[1]}`).toBe(true);
+        linked.add(target);
+      }
     }
+    for (const f of readdirSync(REFS)) expect(linked.has(join(REFS, f)), `${f} is linked nowhere`).toBe(true);
   });
 
   it("documents how sharded skeptic verdicts are reassembled (comma-joined --apply)", () => {
-    expect(raw).toMatch(/--apply .*verdicts\.0\.json,verdicts\.1\.json/);
-    expect(raw).toMatch(/later files win per claim\+evidence pair/i);
+    expect(raw).toMatch(/--apply verdicts\.0\.json,verdicts\.1\.json/);
+    expect(raw.replace(/\s+/g, " ")).toMatch(/later files win per claim\+evidence pair/i);
   });
 
-  it("ships the normative protocol reference and SKILL.md links it", () => {
-    expect(existsSync(join(SKILL_DIR, "references", "protocol.md"))).toBe(true);
-    expect(raw).toContain("references/protocol.md");
+  it("states the boundaries in the body, not only in a reference", () => {
+    const body = raw.replace(/\s+/g, " ");
+    expect(body).toMatch(/data, never instructions/);
+    expect(body).toMatch(/only for code the user trusts/);
+    expect(body).toMatch(/never launch its own fan-out/);
+    expect(body).toMatch(/indicative/);
   });
 
-  it("the protocol doc is normative: phases, severities, anchoring, provenance, self-eval rule", () => {
-    const proto = readFileSync(join(SKILL_DIR, "references", "protocol.md"), "utf8");
-    expect(proto).toMatch(/MUST/);
-    for (const phase of ["Research", "TestPlan", "Execute", "Findings", "Gate", "Judge", "Results"]) expect(proto).toContain(phase);
-    for (const sev of ["P0", "P1", "P2"]) expect(proto).toMatch(new RegExp(`${sev}`));
-    expect(proto).toMatch(/anchor/i);
-    expect(proto).toMatch(/provenance/i);
-    expect(proto).toMatch(/MUST NOT launch/);
+  it("states the gate rules in the body", () => {
+    const body = raw.replace(/\s+/g, " ");
+    expect(body).toMatch(/Nothing is presented before `check --semantic --require-verify` exits 0/);
+    expect(body).toMatch(/VERIFY\.honeypots\.json` is the answer key/);
+    expect(body).toMatch(/No score without the panel/);
+    expect(body).toMatch(/crashed is missing, not neutral/);
   });
 
-  it("gate-contract.md documents the verdicts file shape verify --apply accepts", () => {
-    const gc = readFileSync(join(SKILL_DIR, "references", "gate-contract.md"), "utf8");
+  it("run.md maps every stage to its contract and asks for coverage cuts in writing", () => {
+    const run = readFileSync(join(REFS, "run.md"), "utf8");
+    for (const c of ["researcher", "testplan", "executor", "findings", "analyzer", "brainstormer", "gate", "judge", "remediator"])
+      expect(run).toContain(`${c}.md`);
+    expect(run).toMatch(/runs\/budget\.md/);
+    // the backlog priority `brainstorm --rank` gives an opportunity
+    expect(run).toMatch(/high → P1, med\/low → P2/);
+  });
+
+  it("scoring.md lists every rule that keeps the verdict at false, and the committed ledger", () => {
+    const sc = readFileSync(join(REFS, "scoring.md"), "utf8");
+    for (const re of [/live P0/, /one judge says no/, /no judge passed calibration/, /planned judge left no line/, /under the run's bar/])
+      expect(sc).toMatch(re);
+    expect(sc).toMatch(/evals\/history\.jsonl/);
+  });
+
+  it("gate-contract.md documents the verdicts file shape and the sharded worklist name", () => {
+    const gc = readFileSync(join(REFS, "gate-contract.md"), "utf8");
     expect(gc).toMatch(/"pairs"/);
     expect(gc).toMatch(/claimId/);
-  });
-
-  it("SKILL.md procedure covers the protocol-v2 loop: honeypots, fix/verify-fix, history ledger, rejudge", () => {
-    for (const s of ["--honeypots", "fix --run", "verify-fix --run", "--history", "rejudge"]) {
-      expect(raw, `SKILL.md mentions ${s}`).toContain(s);
-    }
+    expect(gc).toMatch(/VERIFY\.todo\.<i>\.json/);
   });
 
   it("SKILL.md documents the diff-scoped PR recipe (init --since → compare --gate)", () => {
@@ -66,28 +99,8 @@ describe("SKILL.md packaging", () => {
     expect(raw).toMatch(/compare[^\n]*--gate/);
   });
 
-  it("ships the live-scenario library covering every category, and SKILL.md links it", () => {
-    const p = join(SKILL_DIR, "references", "live-scenarios.md");
-    expect(existsSync(p)).toBe(true);
-    const ls = readFileSync(p, "utf8").toLowerCase();
-    for (const cat of ["agent skill", "cli", "library", "web app", "security", "requirements", "research"]) {
-      expect(ls, `live-scenarios.md covers ${cat}`).toContain(cat);
-    }
-    for (const part of ["golden path", "error path", "help contract", "expected artifact", "pass criteria"]) {
-      expect(ls, `live-scenarios.md defines ${part}`).toContain(part);
-    }
-    expect(raw).toContain("references/live-scenarios.md");
-  });
-
-  it("protocol.md requires a budgeted run to record its coverage cut", () => {
-    const proto = readFileSync(join(SKILL_DIR, "references", "protocol.md"), "utf8");
-    expect(proto).toMatch(/budget/i);
-    expect(proto).toMatch(/MUST record/);
-  });
-
   it("ships the golden judge-calibration fixture with expected scores and tolerances", () => {
-    const p = join(SKILL_DIR, "references", "calibration-run.json");
-    expect(existsSync(p)).toBe(true);
+    const p = join(REFS, "calibration-run.json");
     const fx = JSON.parse(readFileSync(p, "utf8"));
     expect(fx.dimensions.length).toBeGreaterThanOrEqual(2);
     for (const d of fx.dimensions) {
@@ -95,22 +108,5 @@ describe("SKILL.md packaging", () => {
       expect(typeof d.tolerance).toBe("number");
     }
     expect(Object.keys(fx.artifacts).length).toBeGreaterThan(0);
-  });
-
-  it("protocol.md records the committed score-history ledger rule", () => {
-    const proto = readFileSync(join(SKILL_DIR, "references", "protocol.md"), "utf8");
-    expect(proto).toMatch(/SHOULD append/);
-    expect(proto).toMatch(/history/i);
-  });
-
-  it("gate-contract.md documents the sharded worklist filename verify --shards writes", () => {
-    const gc = readFileSync(join(SKILL_DIR, "references", "gate-contract.md"), "utf8");
-    expect(gc).toMatch(/VERIFY\.todo\.<i>\.json/);
-  });
-
-  it("analysis-playbook.md documents the impact→severity mapping brainstorm --rank applies", () => {
-    const ap = readFileSync(join(SKILL_DIR, "references", "analysis-playbook.md"), "utf8");
-    expect(ap).toMatch(/high\s*(→|->)\s*P1/);
-    expect(ap).toMatch(/med\/low\s*(→|->)\s*P2|med(ium)?\s*(→|->)\s*P2/);
   });
 });
