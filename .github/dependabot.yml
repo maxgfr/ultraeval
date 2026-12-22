@@ -7,6 +7,14 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore"
+    ignore:
+      # The types follow the oldest Node of the toolchain (CI: 20): newer ones would hide an
+      # API that version lacks.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # tsup 9 refuses Node 20, on which CI still rebuilds the bundle.
+      - dependency-name: tsup
+        versions: [">=9"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
