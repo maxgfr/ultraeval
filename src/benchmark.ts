@@ -265,6 +265,11 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
   for (const row of rows)
     if (savedRows.find((r) => r.sampleId === row.sampleId)?.outputSha256 !== row.outputSha256) throw new Error("Output evidence hash changed");
   if (JSON.stringify(rows) !== JSON.stringify(savedRows)) throw new Error("Observations changed after import");
+  // `status` becomes budget-exceeded when a crashed session also ran over, so the
+  // crash is read from what the operator reported.
+  const crashed = new Set(
+    (JSON.parse(raw) as { rows: { sampleId: string; status: string }[] }).rows.filter((r) => r.status === "error").map((r) => r.sampleId),
+  );
   const packet = blindPacket(run, plan, rows, digest(raw));
   if (JSON.stringify(json(join(run, "BLIND.json"))) !== JSON.stringify(packet)) throw new Error("Blinded review packet changed after import");
   const rawJudgments = read(judgmentsPath),
@@ -302,7 +307,7 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
       elapsedMs: selected.reduce((sum, r) => sum + r.elapsedMs, 0),
       costUsd: selected.some((r) => r.costUsd === null) ? null : selected.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
       budgetExceeded: selected.filter((r) => r.status === "budget-exceeded").length,
-      errors: selected.filter((r) => r.status === "error").length,
+      errors: selected.filter((r) => crashed.has(r.sampleId)).length,
     };
   };
   const pairs = plan.spec.tasks.flatMap((task) =>
@@ -316,7 +321,7 @@ export function judgeBenchmark(run: string, judgmentsPath: string) {
       // session that crashed must not hand the skill a win.
       const errored = (["with-skill", "without-skill"] as const).filter((condition) => {
         const sample = plan.samples.find((s) => s.taskId === task.id && s.repetition === i + 1 && s.condition === condition)!;
-        return rows.find((r) => r.sampleId === sample.id)!.status === "error";
+        return crashed.has(sample.id);
       });
       const withSkill = get("with-skill"),
         withoutSkill = get("without-skill");

@@ -51,7 +51,7 @@ sample × criterion gets `passed` or `failed` and a concrete note; not tested is
 writes `BENCHMARK-REPORT.json` and `.md`.
 
 - A run over budget counts zero, whatever the judgment.
-- A pair where either run ended in `error` is `inconclusive`: no win, no loss. Errors are counted per
+- A pair where either run ended in `error`, over budget or not, is `inconclusive`: no win, no loss. Errors are counted per
   condition. Run those pairs again in a new experiment rather than concluding from the others.
 - Exit 0 means the records are valid, **not** that the skill won.
 

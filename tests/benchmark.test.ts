@@ -211,6 +211,15 @@ describe("paired skill utility benchmark", () => {
     expect(report.summary).toEqual({ wins: 0, losses: 0, ties: 0, inconclusive: 2 });
     expect(report.conditions["without-skill"].errors).toBe(2);
   });
+  it("a control session that crashed after running over budget is still a crash", () => {
+    const f = observed();
+    const control = new Set(f.plan.samples.filter((s) => s.condition === "without-skill").map((s) => s.id));
+    for (const r of f.rows as Array<Record<string, unknown>>) if (control.has(r.sampleId as string)) Object.assign(r, { status: "error", elapsedMs: 10001 });
+    writeFileSync(f.results, JSON.stringify({ rows: f.rows }));
+    const report = judgeBenchmark(f.run, judgments(f).path);
+    expect(report.summary).toEqual({ wins: 0, losses: 0, ties: 0, inconclusive: 2 });
+    expect(report.conditions["without-skill"]).toMatchObject({ errors: 2, budgetExceeded: 2 });
+  });
   it.each([{ tasks: [] }, { repetitions: 0 }, { tokenBudget: 0 }, { timeBudgetMs: Number.POSITIVE_INFINITY }])(
     "rejects a vacuous or invalid protocol %j",
     (overrides) => {
