@@ -32950,10 +32950,12 @@ function statusRun(runDir) {
     return { steps: steps2, next: oneshotNextHint(steps2, runDir) };
   }
   const judgesPresent = has("judges.jsonl") && readText(join49(runDir, "judges.jsonl")).trim().length > 0;
+  const eco = has("RUNBOOK.md") && !has("eval.workflow.mjs");
   const steps = [
     { artifact: "eval.config.json", present: has("eval.config.json"), stage: "init" },
     { artifact: "agents/", present: has("agents"), stage: "plan" },
-    { artifact: "eval.workflow.mjs", present: has("eval.workflow.mjs"), stage: "plan" },
+    // `plan --eco` writes RUNBOOK.md instead of the workflow; plain `plan` deletes it.
+    { artifact: eco ? "RUNBOOK.md" : "eval.workflow.mjs", present: eco || has("eval.workflow.mjs"), stage: "plan" },
     { artifact: "TEST-PLAN.md", present: has("TEST-PLAN.md"), stage: "testplan" },
     { artifact: "findings.json", present: has("findings.json"), stage: "findings" },
     { artifact: "VERIFY.json", present: has("VERIFY.json"), stage: "verify" },
@@ -32972,15 +32974,17 @@ function oneshotNextHint(steps, runDir) {
 }
 function verifyIsGreen(runDir) {
   try {
-    return readJson(join49(runDir, "VERIFY.json")).ok !== false;
+    return readJson(join49(runDir, "VERIFY.json")).ok === true;
   } catch {
     return false;
   }
 }
 function nextHint(steps, runDir) {
   const missing = (stage) => steps.some((s) => s.stage === stage && !s.present);
+  const eco = steps.some((s) => s.artifact === "RUNBOOK.md");
   if (missing("init")) return `init --target <target> --out ${runDir}`;
-  if (missing("plan")) return `plan --run ${runDir}`;
+  if (missing("plan")) return `plan --run ${runDir}${eco ? " --eco" : ""}`;
+  if (missing("findings") && eco) return `follow ${runDir}/RUNBOOK.md, one stage after the other, playing each agents/*.md contract yourself`;
   if (missing("findings"))
     return `dispatch the agents/*.md contracts with your host's subagents (or plan --run ${runDir} --eco and follow RUNBOOK.md) \u2014 optional, Claude Code: Workflow({ scriptPath: "${runDir}/eval.workflow.mjs" })`;
   if (missing("verify"))

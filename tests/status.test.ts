@@ -43,11 +43,27 @@ describe("status — pipeline state + next command", () => {
     expect(statusRun(run).next).toMatch(/workflow/i);
   });
 
+  it("a run planned with --eco goes on with its RUNBOOK, which a plain plan would delete", () => {
+    const run = tmp();
+    seed(run, ["eval.config.json", "agents/executor.md", "RUNBOOK.md"]);
+    const s = statusRun(run);
+    expect(s.next).toMatch(/follow .*RUNBOOK\.md/);
+    expect(s.next).not.toMatch(/plan --run/);
+    expect(s.steps).toContainEqual({ artifact: "RUNBOOK.md", present: true, stage: "plan" });
+    seed(run, ["findings.json"]);
+    expect(statusRun(run).next).toMatch(/verify/);
+    rmSync(join(run, "agents"), { recursive: true });
+    expect(statusRun(run).next).toMatch(/plan --run .* --eco$/);
+  });
+
   it("findings without verification point at check/verify, then judges, then score, then backlog", () => {
     const run = tmp();
     seed(run, ["eval.config.json", "agents/executor.md", "eval.workflow.mjs", "TEST-PLAN.md", "findings.json"]);
     expect(statusRun(run).next).toMatch(/verify/);
+    // Verdicts that say nothing about their outcome are not green.
     seed(run, ["VERIFY.json"]);
+    expect(statusRun(run).next).toMatch(/not green yet/);
+    writeFileSync(join(run, "VERIFY.json"), JSON.stringify({ ok: true }));
     expect(statusRun(run).next).toMatch(/judge/i);
     seed(run, ["judges.jsonl"]);
     expect(statusRun(run).next).toMatch(/score --run/);

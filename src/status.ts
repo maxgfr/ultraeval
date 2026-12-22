@@ -38,10 +38,12 @@ export function statusRun(runDir: string): RunStatus {
     return { steps, next: oneshotNextHint(steps, runDir) };
   }
   const judgesPresent = has("judges.jsonl") && readText(join(runDir, "judges.jsonl")).trim().length > 0;
+  const eco = has("RUNBOOK.md") && !has("eval.workflow.mjs");
   const steps: StatusStep[] = [
     { artifact: "eval.config.json", present: has("eval.config.json"), stage: "init" },
     { artifact: "agents/", present: has("agents"), stage: "plan" },
-    { artifact: "eval.workflow.mjs", present: has("eval.workflow.mjs"), stage: "plan" },
+    // `plan --eco` writes RUNBOOK.md instead of the workflow; plain `plan` deletes it.
+    { artifact: eco ? "RUNBOOK.md" : "eval.workflow.mjs", present: eco || has("eval.workflow.mjs"), stage: "plan" },
     { artifact: "TEST-PLAN.md", present: has("TEST-PLAN.md"), stage: "testplan" },
     { artifact: "findings.json", present: has("findings.json"), stage: "findings" },
     { artifact: "VERIFY.json", present: has("VERIFY.json"), stage: "verify" },
@@ -62,7 +64,7 @@ function oneshotNextHint(steps: StatusStep[], runDir: string): string {
 
 function verifyIsGreen(runDir: string): boolean {
   try {
-    return readJson<VerifyResult>(join(runDir, "VERIFY.json")).ok !== false;
+    return readJson<VerifyResult>(join(runDir, "VERIFY.json")).ok === true;
   } catch {
     return false;
   }
@@ -70,8 +72,10 @@ function verifyIsGreen(runDir: string): boolean {
 
 function nextHint(steps: StatusStep[], runDir: string): string {
   const missing = (stage: string) => steps.some((s) => s.stage === stage && !s.present);
+  const eco = steps.some((s) => s.artifact === "RUNBOOK.md");
   if (missing("init")) return `init --target <target> --out ${runDir}`;
-  if (missing("plan")) return `plan --run ${runDir}`;
+  if (missing("plan")) return `plan --run ${runDir}${eco ? " --eco" : ""}`;
+  if (missing("findings") && eco) return `follow ${runDir}/RUNBOOK.md, one stage after the other, playing each agents/*.md contract yourself`;
   if (missing("findings"))
     return `dispatch the agents/*.md contracts with your host's subagents (or plan --run ${runDir} --eco and follow RUNBOOK.md) — optional, Claude Code: Workflow({ scriptPath: "${runDir}/eval.workflow.mjs" })`;
   if (missing("verify"))
