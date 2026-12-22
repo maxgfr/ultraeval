@@ -41,7 +41,8 @@ without scraping the human report; the exit code is unchanged (`0` pass / `1` fa
 `verify` adds the semantic layer: a skeptic judges whether each cited location actually *supports* the
 claim (`supported`/`partial`/`refuted`/`unsupported`); `check --semantic --require-verify` folds those
 verdicts in and is the exit gate. Verdicts reduce conservatively — a finding fails if any evidence is
-refuted or all of it is unsupported.
+refuted or all of it is unsupported, and `verify --apply` answers `INCOMPLETE` (exit 1) while a finding has
+no verdict at all.
 
 `verify --honeypots N` guards the guard: it plants N deterministic trap pairs (one finding's claim glued
 to another finding's evidence, seeded on the run's `dimensionsHash`) into the worklist; ground truth stays
@@ -54,7 +55,8 @@ re-verifies. Trap verdicts never touch the findings ledger.
 `score` reduces `judges.jsonl` (one JSON line per judge: per-dimension 0–5 scores + a meets-expectations
 vote) and the config dimensions to a weighted `scorecard.json`. The overall is the weight-normalized mean
 of the per-dimension averages, scaled to 0–100. `meetsExpectations` is `false` if any live P0 finding
-stands, any judge votes no, the judge panel has zero passed calibrations, or the overall is below the bar
+stands, any judge votes no, the judge panel has zero passed calibrations, a planned judge left no line (`judgesExpected`, unless
+`runs/budget.md` records the cut), or the overall is below the bar
 (`MEETS_BAR`, default 80). `render` shows the verdict banner + dimension table.
 
 Three trust signals ride along: **judge calibration** (each judge first scores the golden fixture
@@ -72,7 +74,7 @@ prints a Stability line (|Δoverall| at constant target SHA) — test-retest for
 ## Rubrics
 
 `init` seeds dimensions from the target kind and specializes by `--category` (see
-`skills/ultraeval/references/rubric-library.md`): security → precision/recall/false-positive-rate;
+`skills/ultraeval/references/methodology.md`): security → precision/recall/false-positive-rate;
 métier/business/domain → the business-logic set (business-correctness, domain-model, invariants,
 edge-cases-metier, rule-traceability — no generic axes); web → +accessibility/auth; research/RAG →
 faithfulness/retrieval; requirements → ISO/IEC/IEEE 29148. Weights need not sum to 1 — `score` normalizes.
@@ -108,7 +110,8 @@ shows the shorter checklist, `score` stamps `oneshot` into the scorecard and the
 
 ## The normed process
 
-The evaluation is standardized end to end (normative text: `skills/ultraeval/references/protocol.md`):
+The evaluation is standardized end to end (details: `skills/ultraeval/references/gate-contract.md` and
+`scoring.md`):
 
 - **Anchored rubrics** — every dimension carries machine-readable `anchors[]` tracing it to the clause of
   an external referential (ISO/IEC 25010:2023 for codebases, the *ultraeval skill referential v1* — an
@@ -164,38 +167,27 @@ byte-for-byte into `skills/ultraeval/scripts/` so `npx skills add` installs a wo
 install step. `check:build` rebuilds and asserts the committed bundle matches `src/`; `verify:bundle`
 asserts the install-bundle shape (no root SKILL.md, engine + references present).
 
-## The reference pack is enforced, not decorative
+## The references are checked against the engine
 
-The skill's substance lives in `skills/ultraeval/references/`. Three of those documents duplicate values
-that also exist in code, and that duplication used to drift silently — `protocol.md` said the severity
-table and `SEVERITY_DEFS` "MUST stay in sync", but that was prose, not a check. `tests/docs-drift.test.ts`
-now compares each pair against the engine's own values:
+`skills/ultraeval/references/` holds only what a model cannot know: formats, gate semantics, limits, and
+how each measure is fooled. `tests/docs-drift.test.ts` and `tests/skill.test.ts` compare what is repeated
+there with the code:
 
-- `rubric-library.md` ↔ `defaultDimensions()` — every set's dimension ids and weights, including what the
-  flavour categories (web, CLI) append to the base.
-- `live-scenarios.md` ↔ `LIVE_SCENARIOS` (`src/templates.ts`) — same categories, each with its five
-  normed fields.
-- the severity table in `protocol.md` ↔ `SEVERITY_DEFS` (`src/types.ts`) — labels and CVSS bands.
-- **surface coverage**: every command and flag `--help` advertises must appear in `SKILL.md` or
-  `references/`. `README.md` and `DOCUMENTATION.md` do not ship in the installed bundle, so a flag
-  documented only here is invisible to the agent that needs it.
-
-Two references carry the judgment the engine cannot: `methodology-library.md` (per dimension: the metric,
-how to measure it, 0–5 anchors, what fools it) turns the Research stage from a cold web search into a
-refinement pass — evaluation methodology is a property of the *category*, not of the target, so the
-generated `researcher` contract reads the pack by absolute path and searches only to close a gap.
-`finding-quality.md` carries the bar for a defensible finding, the severity decision procedure and the
-false-positive catalogue, and the `findings` contract embeds its pre-filing checks.
+- the dimension tables of `methodology.md` ↔ `defaultDimensions()`, flavour additions included;
+- the severity table of `gate-contract.md` ↔ `SEVERITY_DEFS` (`src/types.ts`);
+- every command is named in the skill, and every flag the parser accepts appears in `<command> --help`,
+  which ships with the engine;
+- `SKILL.md` stays under 10 kB and every link resolves.
 
 ## Extending
 
 - New engine behavior: TDD in `tests/`, implement in `src/`, `pnpm run build`, keep `pnpm run eval`
   (the RED/GREEN probe) green. See [CONTRIBUTING](./CONTRIBUTING.md).
-- New rubric category: add a set in `src/rubrics.ts` and a matcher in `defaultDimensions`, document it in
-  `references/rubric-library.md` **and** add its methodology block to `references/methodology-library.md`
-  — the drift test fails on the first, and a missing block sends the researcher back to a cold search.
-- New command or flag: document it in `SKILL.md` (the quick-reference table) or a reference — the surface
-  coverage test fails otherwise.
+- New rubric category: add a set in `src/rubrics.ts` and a matcher in `defaultDimensions`, add its
+  rows (dimension, weight, how to measure, what fools it) to `references/methodology.md`; the drift test
+  fails without them.
+- New command or flag: describe it in the help text of `src/cli.ts`, and name a new command in `SKILL.md` or a
+  reference; the surface test fails otherwise.
 
 ## Troubleshooting
 

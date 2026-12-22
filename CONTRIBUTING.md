@@ -26,7 +26,7 @@ Commit `src/`, the rebuilt `scripts/ultraeval.mjs`, and the mirrored `skills/ult
 
 ## Playbook changes
 
-Editing `SKILL.md` or `references/*.md` needs no rebuild, but keep the description ≤ 1000 chars (`verify:bundle` enforces it) and make sure every reference you link actually ships.
+Editing `SKILL.md` or `references/*.md` needs no rebuild, but keep the description ≤ 400 chars and `SKILL.md` under 10 kB (`tests/skill.test.ts`), and make sure every reference you link actually ships.
 
 ## Commits & releases
 

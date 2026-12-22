@@ -1,89 +1,60 @@
-# Paired utility experiments
+# Does the skill help? Paired with/without experiment
 
-Use `benchmark` to measure a specific skill's benefit on the same tasks with and
-without it. This is separate from a normed code-quality score. The engine prepares
-and checks records; it does not execute agents, provide judgments, or manufacture
-measurements.
+The engine freezes a protocol, checks the records and reduces them. It runs no agent, judges nothing
+and invents no number. This is separate from the quality score.
 
-## 1. Freeze a protocol
-
-Author a UTF-8 JSON file (paths relative to that file):
+## 1. Freeze the protocol
 
 ```json
 {
   "version": 1,
-  "model": "exact-model-and-settings",
-  "environment": "isolated-image-and-fixture-revision",
-  "tokenBudget": 12000,
-  "timeBudgetMs": 300000,
-  "repetitions": 3,
+  "model": "exact model and settings",
+  "environment": "isolated image and fixture revision",
+  "tokenBudget": 12000, "timeBudgetMs": 300000, "repetitions": 3,
   "skillFile": "skills/example/SKILL.md",
   "inputs": ["fixtures/source.txt", "skills/example/references/workflow.md"],
-  "tasks": [{
-    "id": "locate-behavior",
-    "prompt": "Locate the behavior in source.txt and cite the exact lines.",
-    "criteria": [{"id": "correct-location", "description": "Cites the actual implementation and explains its observable result."}]
-  }]
+  "tasks": [{ "id": "locate", "prompt": "Locate the behavior in source.txt, cite the lines.",
+    "criteria": [{ "id": "correct-lines", "description": "Cites the real implementation." }] }]
 }
 ```
 
-Run `benchmark --spec protocol.json --out /absolute/fresh-run`. It snapshots the
-skill entrypoint and explicitly listed inputs, creates randomized sample order
-and opaque IDs, and writes `BENCHMARK.json` plus `RESULTS.todo.json`. List **all**
-skill scripts/references and fixtures used in `inputs`; an unlisted file is not
-snapshotted. Include model settings and environment identity in the declared
-strings; the engine cannot inspect another session's actual configuration.
+Paths are relative to that file. `inputs` lists **every** script, reference and fixture used: an
+unlisted file is not hashed. 1 to 20 repetitions, 100 tasks, 50 criteria per task; text files up to
+2 MiB, other inputs up to 16 MiB.
 
-For every sample, use a fresh isolated session with the same model, prompt,
-fixtures and budgets. Only `with-skill` loads the skill. Prevent automatic skill
-activation in the control session. Count skill loading and all input/output
-tokens. Do not omit failed or budget-exhausted attempts. Execution authorization
-and side-effect boundaries come from the user's task, not this protocol.
+`benchmark --spec protocol.json --out <fresh dir>` writes `BENCHMARK.json` (random order, opaque ids)
+and `RESULTS.todo.json`. Nothing is ever overwritten.
 
-## 2. Import real observations
+Include a task the skill should not help with, and one where it could mislead.
 
-Fill one row per sample in the generated results template. `status` is
-`completed`, `error`, or `budget-exceeded`. Record nonnegative observed
-`inputTokens`, `outputTokens`, `elapsedMs`, `costUsd` (or `null` when cost is
-unknown). Failed or budget-exhausted executions may also record `null` token
-counts when the host never emitted usage; completed executions require measured
-counts. A total containing unknown usage remains unknown, not zero. `output` is the relative path to the real UTF-8 result/log inside the
-run directory. Preserve the assigned protocol hash, model and environment.
+## 2. Run and record
 
-`benchmark --run /absolute/fresh-run --results results.json` refuses missing,
-foreign or duplicate samples, incomparable protocol/model/environment, invalid
-metrics, changed inputs and output paths/symlinks escaping the run. Exceeding a
-budget automatically marks execution `budget-exceeded`; it remains in the
-comparison as a failed attempt. Report artifacts and the skill entrypoint are bounded to 2 MiB each.
-Snapshotted resources may be binary (for example WASM grammars), up to 16 MiB
-per file; split larger experiments. Each stage is create-only to preserve evidence.
+Each sample is a fresh isolated session: same model, prompt, fixtures and budgets. Only `with-skill`
+loads the skill; make sure the control session cannot load it by itself. Count all tokens, skill
+loading included.
 
-## 3. Blind review, then reveal
+One row per sample: `status` (`completed`, `error`, `budget-exceeded`), `inputTokens`, `outputTokens`,
+`elapsedMs`, `costUsd` (`null` if unknown), `output` (relative path of the real UTF-8 output or error
+log inside the run). Tokens may be `null` only when the run did not complete; a total with an unknown
+stays unknown. Keep failed runs in.
 
-Give an independent judge only `BLIND.json`, the task's reference material and
-`JUDGMENTS.todo.json`. Do **not** show BENCHMARK.json or condition labels. The
-packet hides conditions/costs, though generated content itself can reveal them.
-For every sample × criterion, record `passed` or `failed`, a concrete note and
-the supplied output and review hashes. The review hash binds the exact protocol,
-criteria, outputs and imported measurements; the raw import is retained as
-`IMPORTED-RESULTS.json`. Editing the packet or observation summaries invalidates
-the review. Uncertain/not-tested criteria must not be marked
-passed. Save the judgments and run:
+`benchmark --run <dir> --results results.json` refuses missing, foreign or duplicate samples, another
+model or environment, changed inputs, and paths leaving the run. Over budget is marked
+`budget-exceeded` whatever the row says.
 
-```sh
-node <skill-dir>/scripts/ultraeval.mjs benchmark --run /absolute/fresh-run --judgments judgments.json
-```
+## 3. Judge blind, then reveal
 
-The reducer rechecks inputs, output bytes, identity coverage and output hashes;
-missing, duplicate, malformed or stale judgments exit 2. Reports are
-`BENCHMARK-REPORT.json` and `.md`: paired criterion-pass fractions, wins/losses/
-ties, full-task passes, total tokens/time/costs and failed executions. Errors and
-budget exhaustion force that sample's pass fraction to zero regardless of its
-judgments. Unknown cost stays unknown. Exit 0 means a valid comparison was
-written, **not** that the skill won.
+Give an independent judge `BLIND.json` and `JUDGMENTS.todo.json` only, never `BENCHMARK.json`. Every
+sample × criterion gets `passed` or `failed` and a concrete note; not tested is not passed.
 
-These are descriptive results for exercised tasks, not statistical significance
-or a universal benefit claim. Measurements and judgments remain operator-supplied;
-hash checks establish consistency, not honesty. Keep the raw outputs for later
-independent validation. Synthetic fixtures can test this command but cannot be
-reported as a measured productivity benefit from the skill.
+`benchmark --run <dir> --judgments judgments.json` exits 2 on a missing, stale or malformed row, then
+writes `BENCHMARK-REPORT.json` and `.md`.
+
+- A run over budget counts zero, whatever the judgment.
+- A pair where either run ended in `error` is `inconclusive`: no win, no loss. Errors are counted per
+  condition. Run those pairs again in a new experiment rather than concluding from the others.
+- Exit 0 means the records are valid, **not** that the skill won.
+
+Report wins, losses, ties, inconclusive pairs, tokens, time, and that this describes these tasks only.
+Labels are hidden but an output can give its condition away. Tests on synthetic fixtures check this
+command; they are never a measured benefit.

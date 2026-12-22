@@ -7,7 +7,8 @@ the same model, environment and token/time budgets. Import actual outputs and
 measurements, review a condition-free packet, then reduce complete criterion
 judgments into observed success, token, time and cost comparisons. Missing pairs,
 changed evidence and incomparable records are refused; failed/budget-exhausted
-attempts remain in the results. It never launches an agent or invents scores.
+attempts remain in the results, and a pair with a crashed run is inconclusive
+rather than a win. It never launches an agent or invents scores.
 
 See the [protocol and three commands](skills/ultraeval/references/benchmark.md).
 This measures task-specific utility separately from the existing normed audit
@@ -51,7 +52,7 @@ init → plan → run(research → test-plan → execute → findings)
 - **`plan`** generates `agents/*.md` dispatch contracts parameterized to your target — run them with any host's subagents, or `--eco` for a sequential `RUNBOOK.md` with one agent — plus an optional Claude Code `eval.workflow.mjs` (launch it with the Workflow tool). This is the "generate the workflow and subagents" part.
 - Every finding must resolve to a real `file:line` in the target (or a produced run-log line). **`check` rejects a hallucinated or stale citation**; **`verify`** adversarially confirms the cited content actually supports the claim.
 - **`backlog --tdd`** turns confirmed findings into `BACKLOG.json` (machine-readable, priority-ordered) and one `fixes/FIX-*.md` **TDD card** per finding (RED failing-test-first → GREEN change → VERIFY).
-- **The process is normed.** Every rubric dimension anchors to an external referential (ISO/IEC 25010:2023 for code, an ISO 25010/25059 composite for skills, 29148/WCAG/OWASP per category), P0/P1/P2 severities are codified (CVSS-aligned bands), and every run records **provenance** (engine/protocol/rubric versions, target git SHA) under a versioned protocol — `compare` refuses to read a delta across incompatible runs. Normative text: [`references/protocol.md`](./skills/ultraeval/references/protocol.md).
+- **The process is normed.** Every rubric dimension anchors to an external referential (ISO/IEC 25010:2023 for code, an ISO 25010/25059 composite for skills, 29148/WCAG/OWASP per category), P0/P1/P2 severities are codified (CVSS-aligned bands), and every run records **provenance** (engine/protocol/rubric versions, target git SHA) under a versioned protocol — `compare` refuses to read a delta across incompatible runs. Details: [`references/scoring.md`](./skills/ultraeval/references/scoring.md).
 
 ## What it produces
 
@@ -101,23 +102,20 @@ node scripts/ultraeval.mjs clean --run /tmp/eval           # remove derived arti
 
 **Modes.** `--mode audit` (defects, default) · `improve` (grounded improvement **opportunities** — internal health *and* product/capability, rated impact × effort) · `deep` (both). Opportunities are discovered by `analyze` → `brainstorm` and held to the *same* grounding gate, so a lead always anchors to real code or a real metric — never vague "rewrite everything". `render` shows an impact × effort matrix and flags quick wins.
 
-`init --category` auto-selects a fitting rubric (security → precision/recall/FP-rate; métier/business/domain → business-logic dimensions only; web → +accessibility/auth; research → faithfulness/retrieval; requirements → 29148). `init --scope "<glob[,glob]>"` file-scopes the eval: agents are bound to the globs and `check` fails a finding cited only outside them (tag `scope-exempt` to keep a justified cross-cutting one). `check` also validates the findings record's schema (id/severity/status/evidence/kind), not just grounding. `init --bar <n>` calibrates the meets-expectations threshold per run (default 80); it is stamped into the scorecard and the ledger, and `compare` warns when two runs were scored against different bars. Exit codes: **0** ok/gate-passed · **1** gate failed · **2** usage/runtime error. Run `node scripts/ultraeval.mjs --help` for the full flag surface.
+`init --category` auto-selects a fitting rubric (security → precision/recall/FP-rate; métier/business/domain → business-logic dimensions only; web → +accessibility/auth; research → faithfulness/retrieval; requirements → 29148). `init --scope "<glob[,glob]>"` file-scopes the eval: agents are bound to the globs and `check` fails a finding cited only outside them (tag `scope-exempt` to keep a justified cross-cutting one). `check` also validates the findings record's schema (id/severity/status/evidence/kind), not just grounding. `init --bar <n>` calibrates the meets-expectations threshold per run (default 80); it is stamped into the scorecard and the ledger, and `compare` warns when two runs were scored against different bars. Exit codes: **0** ok/gate-passed · **1** gate failed · **2** usage/runtime error. Run `node scripts/ultraeval.mjs <command> --help` for one command, `--help` for all of them.
 
 ## The reference pack
 
-The skill is markdown first — [`skills/ultraeval/references/`](./skills/ultraeval/references/) is the substance, and `tests/docs-drift.test.ts` keeps it honest by comparing every rubric set, live-scenario block, severity row and CLI flag against the engine's own values.
+[`SKILL.md`](./skills/ultraeval/SKILL.md) is short on purpose; an agent opens a reference when it needs the detail. `tests/docs-drift.test.ts` compares what they repeat (dimensions, severities) with the engine.
 
 | reference | what it is for |
 |---|---|
-| [`protocol.md`](./skills/ultraeval/references/protocol.md) | the normative process (RFC-2119): phase entry/exit, gate thresholds, severities, provenance |
-| [`worked-example.md`](./skills/ultraeval/references/worked-example.md) | a real, reproducible end-to-end run — including the finding the gate rejects |
-| [`methodology-library.md`](./skills/ultraeval/references/methodology-library.md) | how to evaluate each dimension: metric, measurement, 0–5 anchors, what fools it — so Research refines instead of re-searching |
-| [`finding-quality.md`](./skills/ultraeval/references/finding-quality.md) | the bar for a defensible finding, the severity decision procedure, the false-positive catalogue |
-| [`gate-contract.md`](./skills/ultraeval/references/gate-contract.md) | `findings.json` schema, evidence grammar, exactly what `check`/`verify` fail and warn on |
-| [`tdd-remediation.md`](./skills/ultraeval/references/tdd-remediation.md) | `BACKLOG.json`, the TDD cards, and the `red.expectedNew` test-first gate |
-| [`rubric-library.md`](./skills/ultraeval/references/rubric-library.md) · [`live-scenarios.md`](./skills/ultraeval/references/live-scenarios.md) | starter dimensions and normed live scenarios, per category |
-| [`orchestration.md`](./skills/ultraeval/references/orchestration.md) · [`eval-playbook.md`](./skills/ultraeval/references/eval-playbook.md) · [`analysis-playbook.md`](./skills/ultraeval/references/analysis-playbook.md) | the workflow, the method, and how opportunities stay grounded |
-| [`troubleshooting.md`](./skills/ultraeval/references/troubleshooting.md) | symptom → cause → command when a run stalls or a gate goes red |
+| [`gate-contract.md`](./skills/ultraeval/references/gate-contract.md) | `findings.json`, severities, the citation grammar, exactly what `check` and `verify` refuse |
+| [`methodology.md`](./skills/ultraeval/references/methodology.md) | how to measure each dimension, with anchors and what fools the measure |
+| [`scoring.md`](./skills/ultraeval/references/scoring.md) | judges, calibration, what keeps a verdict at false, `compare`, `rejudge`, the ledger |
+| [`run.md`](./skills/ultraeval/references/run.md) | stages, subagents, budget, improvement opportunities |
+| [`remediation.md`](./skills/ultraeval/references/remediation.md) | `BACKLOG.json`, fix cards, the test-first check of `verify-fix` |
+| [`benchmark.md`](./skills/ultraeval/references/benchmark.md) | the paired with/without-skill experiment |
 
 **Auto-gitignore.** When the run dir (`--out`) sits inside a git repo, `init`/`oneshot` idempotently add it to that repo's `.gitignore` (the conventional `.ultraeval/` container gets one line covering all runs). `--no-gitignore` opts out; `evals/history.jsonl` — the committed score ledger — is never ignored.
 
@@ -203,6 +201,14 @@ Two things worth knowing:
 - **The HTTP transport binds `127.0.0.1` and refuses anything else** unless you
   pass `--allow-remote`. This server reads local files and can run a target's
   test command; an exposed port is a run-anything primitive for whoever finds it.
+
+## What never counts as a pass
+
+A stage that crashed must not read as a good result. `score` refuses a run without a readable
+`findings.json`, and keeps the verdict at false when a planned judge left no line (unless
+`runs/budget.md` records the cut). `verify --apply` answers `INCOMPLETE` (exit 1) while a finding has
+no verdict. `compare --gate` fails when a run has no findings or no scorecard. A value flag given
+without its value exits 2 before anything runs.
 
 ## Why the gate matters
 

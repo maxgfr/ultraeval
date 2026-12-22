@@ -1,93 +1,99 @@
-# Gate contract — findings, evidence, check/verify
+# findings.json, citations, check, verify
 
-The anti-hallucination core. Two layers: `check` (structural — does the citation resolve?) and `verify` → `check --semantic` (does the cited content *support* the claim?).
-
-## findings.json
+## A finding
 
 ```jsonc
-{
-  "findings": [
-    {
-      "id": "F1",                       // F<number>, unique
-      "dimension": "security",           // optional; one of the run's dimension ids
-      "severity": "P0",                  // P0 Critical · P1 Major · P2 Minor — normative definitions in references/protocol.md (SEVERITY_DEFS)
-      "title": "SQL injection in /u",
-      "statement": "req.query.id flows unsanitized into a SELECT string.",
-      "evidence": [                       // >= 1 resolvable ref REQUIRED
-        { "ref": "src/app.js:3", "note": "interpolated into SQL" },
-        { "ref": "run:runs/core.md#L2", "note": "scanner confirmation" }
-      ],
-      "failureScenario": "GET /u?id=1 OR 1=1 dumps all users.",
-      "recommendation": "Use a parameterized query.",
-      "tags": ["scope-exempt"],          // optional; scope-exempt = justified cross-cutting finding cited outside a declared file scope (downgrades the scope failure to a warning)
-      "status": "confirmed"              // open | confirmed | dismissed
-    }
-  ]
-}
+{ "findings": [{
+  "id": "F1",                          // F<number>, unique
+  "kind": "defect",                    // or "opportunity": then impact high|med|low and effort S|M|L
+  "dimension": "security",             // optional
+  "severity": "P0",                    // P0 | P1 | P2
+  "title": "SQL injection in GET /u",
+  "statement": "req.query.id is concatenated into a SELECT.",
+  "evidence": [{ "ref": "src/app.js:3", "note": "…" }, { "ref": "run:runs/core.md#L2" }],
+  "failureScenario": "GET /u?id=1 OR 1=1 returns every user.",   // write it first
+  "recommendation": "Use a parameterized query.",
+  "status": "confirmed",               // open | confirmed | dismissed
+  "tags": ["scope-exempt"]             // optional, see Scope
+}]}
 ```
 
-## Evidence `ref` grammar
+One cause, one finding, several refs. `open` is the honest state of something you could not settle.
 
-| form | resolves against | checked |
-|------|------------------|---------|
-| `path:line` or `path:start-end` | the **target** repo | file exists AND line(s) in range |
-| `path` (no line) | the target repo | file exists (file-scoped citation) |
-| `run:relpath` or `run:relpath#Lnn` | the **eval run** dir | file exists (and line in range) |
-| `analysis:<path>` | the **target** repo | provenance-tagged (from `analyze`); resolves like a target path |
-| `url:https://…` | — | recorded, **not** graded offline (cannot alone ground a finding) |
-| absolute / outside-target path | — | never read (traversal guard); not graded |
-| `run:../…` escaping the run dir | — | never read (same guard applied to `run:` refs); not graded |
-| a symlink (or symlinked parent dir) resolving outside the target/run dir | — | never read (containment is checked on the **real** path, not the string); not graded |
-| a directory, a broken or cyclic symlink | — | not read; reported as unresolved evidence |
+## Severity
 
-`--scope` globs use a minimal zero-dependency dialect: `**`, `*`, `?` and `{a,b}` only — **no negation, no nested braces**. Absolute paths and `..` are rejected at `init`.
+First yes wins.
 
-## `check --run <RUN>` — structural gate (exit 0 = grounded)
+| | label | when | effect |
+|---|---|---|---|
+| P0 | Critical | the main deliverable is wrong, unsafe or loses data, or the documented main path fails | verdict false while it stands |
+| P1 | Major | a scored dimension is really degraded, another way exists | weighs on the score |
+| P2 | Minor | polish, consistency, stale docs | backlog only |
 
-Exit **1** = the gate failed. Exit **2** = the run is unreadable (usage error), which is a different problem: `eval.config.json` or `findings.json` **present but invalid JSON**, or a run dir with no `eval.config.json` at all. A *missing* `findings.json` is a plain gate failure (exit 1).
+"Is it P0?" means "should this alone block the release?". A silent wrong result is worse than a crash.
+A gate that can be switched off without saying so is P0. If it is not wrong, only improvable, it is an
+opportunity.
 
-FAILS (exit 1) when:
+## `evidence.ref`
 
-*Grounding*
-- a non-dismissed finding has **no resolvable evidence**, or cites a **file that does not exist** or a **line out of range** (the "hallucinated or stale" case).
-- **evidence laundering**: a non-dismissed finding is grounded **only** in `run:` artifacts the eval wrote itself. Every finding must also anchor to at least one target `path[:line]` — a log you produced cannot be its own proof.
+| form | checked against |
+|---|---|
+| `path:line`, `path:start-end`, `path` | the target: file exists, lines in range |
+| `analysis:<path>` | same, for a metric from `analyze` |
+| `run:<path>`, `run:<path>#Lnn` | the run folder |
+| `url:https://…` | recorded, never graded, cannot ground a finding alone |
 
-*Schema*
-- a finding has a non-`F\d+`/duplicate `id`, a `severity` not in `P0|P1|P2`, a `status` not in `open|confirmed|dismissed`, a missing `title`/`statement`, no `evidence` array, an invalid `kind`, or (for `kind:"opportunity"`) a missing/invalid `impact` (high|med|low) or `effort` (S|M|L).
+Absolute paths, `..`, and symlinks leaving the target or the run are never read.
 
-*Reports & backlog*
-- `RESULTS.md` has a **dangling `[F#]`** (no such finding), or its citation coverage < `--coverage-min` (default 0.6; `--strict` = 1.0). Flag genuine narrative with `[M]`.
-- `BACKLOG.json` references a missing or dismissed finding, or is present but invalid JSON.
-- `--min-findings N` and fewer findings exist. (`--min-findings 0` is falsy and therefore a no-op.)
+## `check --run <RUN>`
 
-*Scope*
-- the run declares a **file scope** (`init --scope`) and a non-dismissed finding's target citations all fall **outside the scope** — unless the finding carries `tags: ["scope-exempt"]` (justified cross-cutting issue), which downgrades to a visible warning.
-- `--strict-scope` on a **diff-scoped** run (`init --since`): promotes the "cites only unchanged files" warning into a hard failure.
+Exit 2: no `eval.config.json`, or it or `findings.json` is not valid JSON. Exit 1:
 
-*Semantic layer (`--semantic` / `--require-verify`)*
-- a finding still `confirmed`/`open` that appears in `VERIFY.failures`.
-- `VERIFY.json` present but invalid JSON.
-- `--require-verify` with **no adjudicated `VERIFY.json`**, with **unadjudicated findings**, or with **incomplete pair-level coverage** — see below.
-- an unresolved **honeypot failure** (a planted trap graded `supported` or `partial`).
-- `--require-verify` on a **one-shot run** (`oneshot`): refused explicitly — no verify phase exists; `plan --run <RUN>` upgrades the run.
+- `findings.json` is missing or has no `findings` array; a field above has a wrong value; an id is
+  used twice; fewer findings than `--min-findings`.
+- A live finding cites a missing file or a line out of range, or nothing that resolves, or **only**
+  `run:` logs: a log you wrote is not its own proof.
+- `RESULTS.md` or `SUMMARY.md` cites an unknown `[F#]`; in `RESULTS.md` fewer than 60% of the claims
+  carry a citation (`--coverage-min 0..1`; `--strict` is 100% and overrides it).
+- `BACKLOG.json` points at a missing or dismissed finding.
+- Scope: `init --scope` was given and every target citation of a finding is outside it, unless it is
+  tagged `scope-exempt` and its statement says why it breaks in-scope behavior. With `--strict-scope`,
+  also a finding citing only files unchanged since `--since`.
+- `--semantic`: a live finding that verification refuted or did not support.
+- `--require-verify`: a live finding or a cited pair with no verdict, a trap graded `supported` or
+  `partial`, or a one-shot run (no verify phase: upgrade with `plan`).
 
-WARNS (never fails the gate): a finding still `open` · a `confirmed` finding with no `recommendation` (its backlog card will be vague) · `RESULTS.md` present without `SUMMARY.md` · a `BACKLOG.json` task marked `done` whose finding is still `open` · `--semantic` with no `VERIFY.json` at all · `--semantic` with a `VERIFY.json` carrying no verdict rows · a diff-scoped run whose findings cite only unchanged files (without `--strict-scope`) · a `scope-exempt` finding · a budgeted run (`runs/budget.md`) whose `SUMMARY.md` omits the coverage cuts · a legacy run with no provenance block · `dimensionsHash` drift (the rubric was edited after `init` — expected when research refined it) · an unresolvable `--since` ref.
+Warnings do not fail, and are worth repeating to the user: no live finding at all, findings still
+`open`, `runs/budget.md` not mentioned in `SUMMARY.md`, pairs beyond the cap, dimensions changed since
+`init` (expected when you refined them), no provenance. `--json` prints `{ ok, errors, warnings }`.
 
-Flags: `--semantic` (fold VERIFY.json) · `--require-verify` (the deep exit gate) · `--strict` · `--strict-scope` · `--coverage-min <0..1>` · `--min-findings <n>` · `--json` (print the `CheckResult` verbatim; exit code unchanged).
+`--scope` patterns: `**`, `*`, `?`, `{a,b}`; no negation, no nested braces.
 
-**`--strict` overrides `--coverage-min`, it does not take the max.** `--strict --coverage-min 0.9` runs at 1.0; `--strict` can only tighten. Conversely a non-numeric value is a usage error (exit 2) — the gate is never silently disabled by a typo.
+When a citation fails: if you could point at the code before looking for the line, fix the line. If
+you are looking for a line to carry the sentence, delete the finding.
 
-### Two verify-layer rules that surprise people
+## `verify --run <RUN>`
 
-- **`--require-verify` demands *pair-level* coverage.** Every `(finding × cited evidence)` pair in the worklist must carry a verdict; one blanket verdict per finding does not satisfy it. This is stricter than the reduction rule below, which asks only how a finding's verdicts combine.
-- **`check` re-reduces the raw verdicts itself.** It recomputes `VERIFY.failures` from the `verdicts[]` rows against the *current* findings and unions the result with the stored `failures`/`unadjudicated`. Hand-scrubbing `VERIFY.json` to drop a failure therefore cannot make the gate pass — it fails closed.
+Writes `VERIFY.todo.json` and `VERIFY.md`: one pair per finding and citation, with the cited lines in
+`digest`. It always exits 0, and it overwrites a worklist already filled: save verdicts elsewhere.
 
-## `verify` — adversarial semantic gate
+- `--max-verify` caps at 60 pairs, most severe first. It prints how many are left out; `check` does
+  not require them. Raise it, or report them as unverified.
+- `--honeypots N` hides N traps: one finding's claim on another's evidence. They need pairs from two
+  findings, so fewer may be planted: the printed number is the real one.
+- `--shards N --shard i` writes slice `i` to `VERIFY.todo.<i>.json`. Give both.
 
-- `verify --run <RUN>` writes `VERIFY.todo.json` (one `{claimId, evidenceRef, claim, digest}` pair per gradeable evidence; `digest` is the extracted source/log context) + `VERIFY.md`. `--shards N --shard i` writes a disjoint slice to `VERIFY.todo.<i>.json` + `VERIFY.<i>.md` (not the unsharded filenames) for parallel skeptics; **`--shard` without `--shards` is a usage error** (exit 2) — it must never silently write the unsharded filenames and clobber the full worklist. `--max-verify N` caps (default 60); **beyond-cap evidence is never graded**, and `check --require-verify` re-derives with the same cap, so a truncated worklist is invisible to the gate — shard instead of raising it blindly.
-- **Worklist mode always exits 0.** `verify --run <RUN>` (without `--apply`) is a generator, not a gate; only `--apply` and `check` can fail.
-- **Honeypots can under-plant.** A trap needs two gradeable pairs from *distinct* findings, so a small run plants fewer than requested — possibly zero, which means skeptic-QC did not run for that worklist. The reported count is always the number actually planted, never the number requested.
-- Fill each pair's `verdict`: `supported` (source states it) · `partial` (weaker version) · `unsupported` (does not address it) · `refuted` (contradicts it). An invalid token is ignored — it cannot false-green.
-- The verdicts file `--apply` accepts: `{ "pairs": [ { "claimId": "F1", "evidenceRef": "src/app.js:3", "verdict": "supported", "note": "…" } ] }` — a bare array of the same items works too, and the filled `VERIFY.todo.json` is itself valid input. `evidenceRef`/`note` are optional: verdicts reduce **per finding** (claimId); `evidenceRef` is the merge key when combining sharded verdict files (last one wins).
-- `verify --run <RUN> --apply <verdicts.json|a,b,c>` reduces to `VERIFY.json`. A finding **fails** if any evidence is `refuted`, or all its evidence is `unsupported`. A planted honeypot graded **`supported` OR `partial`** is a skeptic-QC failure — `partial` counts, because half-endorsing a trap is still endorsing it. `--apply` resolves its argument against the cwd first, then the run dir, and rejects a wrong-shaped file with the expected schema rather than a raw `ENOENT`.
-- `check --run <RUN> --semantic` folds `VERIFY.json` in — additive, can only ADD a failure: a finding still `confirmed`/`open` but in `VERIFY.failures` fails the gate. Dismiss it or fix the claim.
+Verdicts: `supported`, `partial` (a weaker version is true), `unsupported` (does not address it),
+`refuted` (contradicts it). The skeptic opens the file when the digest is not enough, and takes the
+harsher word when in doubt.
+
+`--apply <file[,file…]>` reads the filled worklist, or `{"pairs":[{"claimId":"F1","evidenceRef":
+"src/app.js:3","verdict":"supported","note":"…"}]}`, from the current folder then the run. Later files
+win per claim+evidence pair.
+
+- `FAIL`, exit 1: a pair `refuted`, a finding with nothing `supported` or `partial`, or a trap
+  accepted.
+- `INCOMPLETE`, exit 1: a live finding has no verdict. Unknown words are listed and ignored.
+
+`check` works out the result again from the raw verdicts and today's findings, so editing
+`VERIFY.json` or `findings.json` afterwards cannot hide a refusal.
