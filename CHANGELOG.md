@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.33.27](https://github.com/maxgfr/ultraeval/compare/v1.33.26...v1.33.27) (2026-12-22)
+
+
+### Bug Fixes
+
+* a crashed judge, an unfilled verdict or a missing record no longer reads as a pass ([4f1b1ce](https://github.com/maxgfr/ultraeval/commit/4f1b1ce01f72670f7654d39475ed00443674944d))
+* backlogs name a test command that can run, and compare tells re-evaluation from change ([9d6d17c](https://github.com/maxgfr/ultraeval/commit/9d6d17cdc9410722e5b1c8b27edec570bc8791fc))
+* **check:** say how to grade a finding that lies beyond the verification cap ([3e773cf](https://github.com/maxgfr/ultraeval/commit/3e773cfdef9f71c20fa116e9f578db32f44817b1))
+* **skill:** shorten SKILL.md and its references ([2d54ebe](https://github.com/maxgfr/ultraeval/commit/2d54ebefd283a9367ee3536ca88fee08625795d9))
+
 ## [1.33.26](https://github.com/maxgfr/ultraeval/compare/v1.33.25...v1.33.26) (2026-12-21)
 
 
