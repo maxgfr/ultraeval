@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import type { EvalConfig, Finding, FindingsDoc, Scorecard } from "./types.js";
+import { readRatedFindings } from "./score.js";
+import type { EvalConfig, Finding, Scorecard } from "./types.js";
 import { MEETS_BAR } from "./types.js";
-import { exists, parseEvidenceRef, provLine, readJson, titleKey, writeText } from "./util.js";
+import { exists, parseEvidenceRef, provLine, readJson, SEV_ORDER, titleKey, writeText } from "./util.js";
 
 interface Side {
   findings: Finding[];
@@ -15,8 +16,13 @@ function load(dir: string): Side {
   // every finding of the other side would be reported as resolved.
   if (!exists(join(dir, "eval.config.json")) && !exists(join(dir, "findings.json")))
     throw new Error(`${dir} is not an ultraeval run (no eval.config.json, no findings.json)`);
-  const findings = exists(join(dir, "findings.json")) ? (readJson<FindingsDoc>(join(dir, "findings.json")).findings ?? []) : [];
+  // A record of another shape is broken, not empty: it would resolve every finding
+  // of the other side, and a score that is not a number never compares as lower.
+  const findings = exists(join(dir, "findings.json")) ? readRatedFindings(dir).findings : [];
+  for (const f of findings) if (typeof f.title !== "string") throw new Error(`${dir}/findings.json: ${f.id ?? "a finding"} has no title`);
   const score = exists(join(dir, "scorecard.json")) ? readJson<Scorecard>(join(dir, "scorecard.json")) : null;
+  if (score && !(Number.isFinite(score.overall) && typeof score.meetsExpectations === "boolean"))
+    throw new Error(`${dir}/scorecard.json has no usable score — run \`score --run ${dir}\` again`);
   const cfg = exists(join(dir, "eval.config.json")) ? readJson<EvalConfig>(join(dir, "eval.config.json")) : null;
   return { findings, score, hasFindings: exists(join(dir, "findings.json")), cfg };
 }
@@ -78,6 +84,8 @@ export interface CompareResult {
   resolved: Finding[]; // present-and-live in base, gone/dismissed in current
   introduced: Finding[]; // new in current
   retitled: { from: Finding; to: Finding }[]; // same evidence fingerprint, new title
+  worsened: { from: Finding; to: Finding }[]; // same finding (title or evidence), worse severity
+  verdictLost: boolean; // met expectations in base, no longer does under the same bar
   unmeasured: string[]; // sides with no findings or no score — nothing to gate on
   warnings: string[]; // comparability caveats — surface them with the delta
   md: string;
@@ -95,11 +103,8 @@ export function gateFailures(r: CompareResult): string[] {
   if (r.scoreDelta !== null && r.scoreDelta < 0) fails.push(`score dropped by ${-r.scoreDelta}`);
   const p0 = r.introduced.filter((f) => f.kind !== "opportunity" && f.severity === "P0");
   if (p0.length) fails.push(`introduced P0 defect(s): ${p0.map((f) => f.title).join("; ")}`);
-  // A finding escalated to P0 while keeping the same evidence fingerprint is
-  // classified as a retitle, not an introduction — so inspect retitled pairs too,
-  // or a P1→P0 upgrade at the same cited line would silently bypass the gate.
-  const escalated = r.retitled.filter((p) => p.to.kind !== "opportunity" && p.to.severity === "P0" && p.from.severity !== "P0");
-  if (escalated.length) fails.push(`escalated to P0 defect(s): ${escalated.map((p) => `${p.from.severity}→P0 ${p.to.title}`).join("; ")}`);
+  if (r.worsened.length) fails.push(`severity worsened: ${r.worsened.map((p) => `${p.from.severity}→${p.to.severity} ${p.to.title}`).join("; ")}`);
+  if (r.verdictLost) fails.push("the verdict went from meets to below expectations");
   return fails;
 }
 
@@ -125,6 +130,15 @@ export function compareRuns(baseDir: string, newDir: string): CompareResult {
   }
   resolved = resolvedLeft;
   introduced = introducedLeft;
+  // A finding both runs have is neither introduced nor resolved, so its severity is
+  // looked at here. Findings sharing one title are compared at their worst.
+  const worst = (fs: Finding[]) => new Map([...fs].sort((a, b) => (SEV_ORDER[b.severity] ?? 9) - (SEV_ORDER[a.severity] ?? 9)).map((f) => [key(f), f]));
+  const worstBase = worst(liveBase);
+  const worsened = [...[...worst(liveCur)].flatMap(([k, to]) => (worstBase.has(k) ? [{ from: worstBase.get(k) as Finding, to }] : [])), ...retitled].filter(
+    (p) => p.to.kind !== "opportunity" && (SEV_ORDER[p.to.severity] ?? 9) < (SEV_ORDER[p.from.severity] ?? 9),
+  );
+  const verdictLost =
+    !!base.score?.meetsExpectations && cur.score?.meetsExpectations === false && (base.score.bar ?? MEETS_BAR) === (cur.score.bar ?? MEETS_BAR);
   const scoreDelta = base.score && cur.score ? cur.score.overall - base.score.overall : null;
   const warnings = comparabilityWarnings(base, cur);
   const unmeasured: string[] = [];
@@ -172,11 +186,15 @@ ${resolved.map(line).join("\n") || "- none"}
 
 ${introduced.map(line).join("\n") || "- none"}
 
+## Severity worsened (${worsened.length})
+
+${worsened.map((p) => `- ${p.from.severity} → ${p.to.severity} · ${p.to.title}`).join("\n") || "- none"}
+
 ## Retitled (same evidence, new title) (${retitled.length})
 
 ${retitled.map((p) => `- ${p.from.title} → ${p.to.title}`).join("\n") || "- none"}
 `;
-  return { scoreDelta, resolved, introduced, retitled, unmeasured, warnings, md };
+  return { scoreDelta, resolved, introduced, retitled, worsened, verdictLost, unmeasured, warnings, md };
 }
 
 export function runCompare(baseDir: string, newDir: string, outDir: string): CompareResult {

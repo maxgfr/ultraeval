@@ -31314,14 +31314,266 @@ function formatCheckReport(r, runDir) {
 }
 
 // src/compare.ts
-import { join as join38 } from "path";
+import { join as join39 } from "path";
+
+// src/score.ts
+import { execFileSync as execFileSync4 } from "child_process";
+import { appendFileSync, mkdirSync as mkdirSync5 } from "fs";
+import { dirname as dirname9, join as join38 } from "path";
+function readJudges(runDir) {
+  const p = join38(runDir, "judges.jsonl");
+  if (!exists(p)) return [];
+  const out2 = [];
+  const lines = readText(p).split("\n");
+  for (let i2 = 0; i2 < lines.length; i2++) {
+    const line2 = (lines[i2] ?? "").trim();
+    if (!line2) continue;
+    const where = `judges.jsonl:${i2 + 1}`;
+    let parsed2;
+    try {
+      parsed2 = JSON.parse(line2);
+    } catch {
+      throw new Error(`${where}: not valid JSON \u2014 repair or remove the line; a malformed verdict is never dropped silently (a dissenting judge would vanish)`);
+    }
+    if (!parsed2 || typeof parsed2 !== "object" || Array.isArray(parsed2))
+      throw new Error(`${where}: expected a JSON object verdict, got ${Array.isArray(parsed2) ? "an array" : typeof parsed2}`);
+    out2.push(parsed2);
+  }
+  return out2;
+}
+function judgeLabel(i2, j) {
+  const lens = typeof j?.lens === "string" && j.lens ? ` (lens=${j.lens})` : "";
+  return `judges.jsonl judge ${i2 + 1}${lens}`;
+}
+function validateJudges(cfg, judges) {
+  const dims = cfg.dimensions ?? [];
+  const known = new Set(dims.map((d) => d.id));
+  judges.forEach((j, i2) => {
+    const where = judgeLabel(i2, j);
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error(`${where}: expected a JSON object verdict`);
+    if (!Array.isArray(j.dimensionScores))
+      throw new Error(
+        `${where}: dimensionScores must be an array of {id, score} \u2014 one score per configured dimension (${dims.map((d) => d.id).join(", ") || "none configured"})`
+      );
+    if (j.meetsExpectations !== void 0 && typeof j.meetsExpectations !== "boolean")
+      throw new Error(`${where}: meetsExpectations must be a boolean when present`);
+    const seen = /* @__PURE__ */ new Set();
+    for (const s of j.dimensionScores) {
+      if (!s || typeof s !== "object" || typeof s.id !== "string" || !s.id)
+        throw new Error(`${where}: every dimensionScores entry needs a non-empty string dimension id`);
+      if (typeof s.score !== "number" || !Number.isFinite(s.score))
+        throw new Error(`${where}: score for "${s.id}" must be a finite number 0-${MAX_DIMENSION_SCORE}, got ${JSON.stringify(s.score)}`);
+      if (s.score < 0 || s.score > MAX_DIMENSION_SCORE)
+        throw new Error(`${where}: score ${s.score} for "${s.id}" is outside the 0-${MAX_DIMENSION_SCORE} rubric range`);
+      if (dims.length && !known.has(s.id))
+        throw new Error(`${where}: unknown dimension "${s.id}" \u2014 the configured rubric is ${dims.map((d) => d.id).join(", ")}`);
+      if (seen.has(s.id))
+        throw new Error(`${where}: dimension "${s.id}" is scored more than once \u2014 one score per dimension (a repeat double-weights one opinion)`);
+      seen.add(s.id);
+      if (s.rationale !== void 0 && typeof s.rationale !== "string") throw new Error(`${where}: rationale for "${s.id}" must be a string when present`);
+    }
+    const missing = dims.filter((d) => !seen.has(d.id)).map((d) => d.id);
+    if (missing.length) throw new Error(`${where}: no score for configured dimension(s) ${missing.join(", ")} \u2014 every dimension must be scored exactly once`);
+  });
+}
+function isCalibrated(cal) {
+  if (!cal || typeof cal !== "object" || cal.passed !== true) return false;
+  const scores = cal.scores;
+  if (!scores || typeof scores !== "object" || Array.isArray(scores)) return false;
+  return CALIBRATION_FIXTURE.every((d) => {
+    const v = scores[d.id];
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_DIMENSION_SCORE && Math.abs(v - d.expected) <= d.tolerance;
+  });
+}
+function computeScore(cfg, judges, doc, opts = {}) {
+  validateJudges(cfg, judges);
+  const dims = cfg.dimensions ?? [];
+  const dimensions = dims.map((d) => {
+    const scores = judges.flatMap((j) => (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => s.score)).filter((n) => typeof n === "number");
+    const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+    const spread = scores.length > 1 ? Number((Math.max(...scores) - Math.min(...scores)).toFixed(2)) : 0;
+    return { id: d.id, name: d.name, weight: d.weight, score: Number(avg.toFixed(2)), spread };
+  });
+  const totalWeight = dimensions.reduce((a, b) => a + b.weight, 0) || 1;
+  const weighted = dimensions.reduce((a, b) => a + b.score / 5 * b.weight, 0) / totalWeight;
+  const overall = Math.round(weighted * 100);
+  const bar = cfg.meetsBar ?? MEETS_BAR;
+  const avgSpread = dimensions.length ? dimensions.reduce((a, b) => a + (b.spread ?? 0), 0) / dimensions.length : 0;
+  const agreement = judges.length > 1 ? Number((1 - avgSpread / 5).toFixed(2)) : void 0;
+  const liveP0 = (doc.findings ?? []).some((f) => f.status !== "dismissed" && f.kind !== "opportunity" && f.severity === "P0");
+  const judgeSaysNo = judges.length > 0 && judges.some((j) => j.meetsExpectations === false);
+  const calibrated = judges.filter((j) => isCalibrated(j.calibration)).length;
+  const judgesCalibrated = judges.length ? `${calibrated}/${judges.length}` : void 0;
+  const calibrationVeto = judges.length > 0 && calibrated === 0;
+  const authors = judges.map((j) => j.author).filter((a) => typeof a === "string" && a.length > 0);
+  const judgesIndependent = judges.length > 1 && authors.length === judges.length ? new Set(authors).size > 1 : void 0;
+  const expected = cfg.panel?.length;
+  const lenses = new Set(judges.map((j, i2) => typeof j.lens === "string" && j.lens.trim().toLowerCase() || i2)).size;
+  const missingFrom = (planned) => planned !== void 0 && judges.length > 0 ? Math.max(0, planned - lenses) : 0;
+  const missingJudges = missingFrom(expected);
+  const panelVeto = missingFrom(expected !== void 0 && opts.panelCut !== void 0 ? Math.min(expected, opts.panelCut) : expected) > 0;
+  const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto && !panelVeto;
+  const meetsExpectations = meetsBase && overall >= bar;
+  const overallWith = (dimId, delta) => {
+    const ws = dimensions.map((x) => ({ w: Math.max(0, x.weight + (x.id === dimId ? delta : 0)), s: x.score }));
+    const tot = ws.reduce((a, b) => a + b.w, 0) || 1;
+    return Math.round(ws.reduce((a, b) => a + b.s / 5 * b.w, 0) / tot * 100);
+  };
+  const flips = dimensions.filter((d) => [0.05, -0.05].some((delta) => (meetsBase && overallWith(d.id, delta) >= bar) !== meetsExpectations)).map((d) => d.id);
+  const sensitivity = { robust: flips.length === 0, flips };
+  const reason = liveP0 ? "an unresolved P0 finding caps meets-expectations at false" : judgeSaysNo ? "a judge ruled it does not meet expectations" : calibrationVeto ? "no judge passed calibration on the golden fixture \u2014 an uncalibrated panel cannot green-light the verdict" : panelVeto ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl (one lens = one judge) \u2014 dispatch the missing judge(s), or record the cut in runs/budget.md as "judges: ${expected} lenses -> <kept>"` : overall < bar ? `weighted score ${overall} is below the ${bar} bar` : `no P0, judges agree, score ${overall} >= ${bar}`;
+  return {
+    overall,
+    maxScore: 100,
+    meetsExpectations,
+    bar,
+    dimensions,
+    judges: judges.length,
+    ...missingJudges ? { judgesExpected: expected } : {},
+    ...agreement !== void 0 ? { agreement } : {},
+    reason,
+    sensitivity,
+    ...judgesCalibrated ? { judgesCalibrated } : {},
+    ...judgesIndependent !== void 0 ? { judgesIndependent } : {}
+  };
+}
+var JUDGE_CUT_RE = /\bjudges?\b.*?(?:->|→)\s*(\d+)/i;
+var isJudgeCut = (line2) => JUDGE_CUT_RE.test(line2);
+function recordedPanel(runDir) {
+  const p = join38(runDir, "runs", "budget.md");
+  if (!exists(p)) return void 0;
+  const kept = readText(p).split("\n").map((l) => JUDGE_CUT_RE.exec(l)?.[1]).filter((n) => n !== void 0).map(Number);
+  return kept.length ? Math.min(...kept) : void 0;
+}
+function readRatedFindings(runDir) {
+  if (!exists(join38(runDir, "findings.json")))
+    throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
+  const doc = readFindings(runDir);
+  for (const f of doc.findings)
+    if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
+      throw new Error(
+        `${join38(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it first`
+      );
+  return doc;
+}
+function scoreRun(runDir) {
+  const cfg = readJson(join38(runDir, "eval.config.json"));
+  const judges = readJudges(runDir);
+  if (!judges.length) throw new Error("no judge verdicts in judges.jsonl \u2014 the Judge phase has not run; dispatch judges (agents/judge.md) first");
+  const doc = readRatedFindings(runDir);
+  const sc = computeScore(cfg, judges, doc, { panelCut: recordedPanel(runDir) });
+  if (cfg.provenance) sc.provenance = cfg.provenance;
+  if (cfg.oneshot) sc.oneshot = true;
+  sc.scoredAt = (/* @__PURE__ */ new Date()).toISOString();
+  writeJson(join38(runDir, "scorecard.json"), sc);
+  return sc;
+}
+function appendHistory(runDir, file) {
+  const scPath = join38(runDir, "scorecard.json");
+  if (!exists(scPath)) throw new Error("no scorecard.json \u2014 run `score --run <run>` first, then --history");
+  const sc = readJson(scPath);
+  const doc = readFindings(runDir);
+  const live = (doc.findings ?? []).filter((f) => f.status !== "dismissed");
+  const commit = sc.provenance?.targetGit?.commit;
+  const protocol = sc.provenance?.protocolVersion;
+  const rubric = sc.provenance?.rubricVersion;
+  const entry2 = {
+    scoredAt: sc.scoredAt ?? (/* @__PURE__ */ new Date()).toISOString(),
+    ...commit ? { commit } : {},
+    overall: sc.overall,
+    meetsExpectations: sc.meetsExpectations,
+    bar: sc.bar,
+    agreement: sc.agreement,
+    counts: {
+      p0: live.filter((f) => f.kind !== "opportunity" && f.severity === "P0").length,
+      p1: live.filter((f) => f.kind !== "opportunity" && f.severity === "P1").length,
+      p2: live.filter((f) => f.kind !== "opportunity" && f.severity === "P2").length,
+      opps: live.filter((f) => f.kind === "opportunity").length
+    },
+    ...protocol ? { protocol } : {},
+    ...rubric ? { rubric } : {},
+    ...sc.oneshot ? { oneshot: true } : {}
+  };
+  mkdirSync5(dirname9(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(entry2)}
+`);
+  return entry2;
+}
+function targetGitRoot(dir) {
+  try {
+    return execFileSync4("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+function defaultLedgerPath(runDir) {
+  const cfg = readJson(join38(runDir, "eval.config.json"));
+  const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
+  const base = targetGitRoot(targetAbs) ?? process.cwd();
+  return join38(base, "evals", "history.jsonl");
+}
+function readHistory2(file, corrupt = []) {
+  if (!exists(file)) return [];
+  const out2 = [];
+  readText(file).split("\n").forEach((l, i2) => {
+    if (!l.trim()) return;
+    try {
+      out2.push(JSON.parse(l));
+    } catch {
+      corrupt.push(i2 + 1);
+    }
+  });
+  return out2;
+}
+function formatHistory(entries, file) {
+  const lines = [`history  ${file}  (${entries.length} run${entries.length === 1 ? "" : "s"})`];
+  let prev;
+  for (const e of entries) {
+    const when = (e.scoredAt ?? "").slice(0, 10) || "----------";
+    const sha2 = e.commit ? e.commit.slice(0, 7) : "-------";
+    const verdict = e.meetsExpectations ? "MEETS" : "below";
+    const delta = prev === void 0 ? "" : ` (${e.overall - prev >= 0 ? "+" : ""}${e.overall - prev})`;
+    const c2 = e.counts ?? { p0: 0, p1: 0, p2: 0, opps: 0 };
+    const agr = ` \xB7 agr ${e.agreement !== void 0 ? e.agreement : "\u2014"}`;
+    lines.push(`  ${when}  ${sha2}  ${String(e.overall).padStart(3)}/${e.bar} ${verdict}${delta}  P0/P1/P2 ${c2.p0}/${c2.p1}/${c2.p2} \xB7 opp ${c2.opps}${agr}`);
+    prev = e.overall;
+  }
+  const protocols = new Set(entries.map((e) => e.protocol).filter((v) => !!v));
+  const rubrics = new Set(entries.map((e) => e.rubric).filter((v) => !!v));
+  if (protocols.size > 1 || rubrics.size > 1)
+    lines.push(
+      `  ! entries span multiple versions (protocol ${[...protocols].join("/") || "?"}, rubric ${[...rubrics].join("/") || "?"}) \u2014 scores across a version bump are not directly comparable`
+    );
+  return lines.join("\n");
+}
+function formatScore(sc) {
+  const head = `${sc.meetsExpectations ? "MEETS" : "BELOW"} expectations \u2014 ${sc.overall}/100 (${sc.judges}${sc.judgesExpected ? ` of ${sc.judgesExpected}` : ""} judge${sc.judges === 1 && !sc.judgesExpected ? "" : "s"}${sc.judgesCalibrated ? `, ${sc.judgesCalibrated} calibrated` : ""})`;
+  const lines = [head, ...sc.dimensions.map((d) => `  ${d.score.toFixed(1)}/5  ${d.name} (w=${d.weight})`), `  -> ${sc.reason}`];
+  if (sc.sensitivity) {
+    lines.push(
+      sc.sensitivity.robust ? "  weights: verdict robust to \xB10.05 shifts" : `  weights: verdict flips under a \xB10.05 shift of ${sc.sensitivity.flips.join(", ")}`
+    );
+  }
+  if (sc.judgesIndependent === false) lines.push("  panel: single-author \u2014 agreement is self-consistency, not independence");
+  if (sc.provenance) {
+    const p = sc.provenance;
+    const sha2 = p.targetGit ? ` \xB7 target ${p.targetGit.commit.slice(0, 7)}${p.targetGit.dirty ? "*" : ""}` : "";
+    lines.push(`  engine ${p.engineVersion} \xB7 protocol ${p.protocolVersion} \xB7 rubric ${p.rubricVersion}${sha2}`);
+  }
+  return lines.join("\n");
+}
+
+// src/compare.ts
 function load(dir) {
-  if (!exists(join38(dir, "eval.config.json")) && !exists(join38(dir, "findings.json")))
+  if (!exists(join39(dir, "eval.config.json")) && !exists(join39(dir, "findings.json")))
     throw new Error(`${dir} is not an ultraeval run (no eval.config.json, no findings.json)`);
-  const findings = exists(join38(dir, "findings.json")) ? readJson(join38(dir, "findings.json")).findings ?? [] : [];
-  const score = exists(join38(dir, "scorecard.json")) ? readJson(join38(dir, "scorecard.json")) : null;
-  const cfg = exists(join38(dir, "eval.config.json")) ? readJson(join38(dir, "eval.config.json")) : null;
-  return { findings, score, hasFindings: exists(join38(dir, "findings.json")), cfg };
+  const findings = exists(join39(dir, "findings.json")) ? readRatedFindings(dir).findings : [];
+  for (const f of findings) if (typeof f.title !== "string") throw new Error(`${dir}/findings.json: ${f.id ?? "a finding"} has no title`);
+  const score = exists(join39(dir, "scorecard.json")) ? readJson(join39(dir, "scorecard.json")) : null;
+  if (score && !(Number.isFinite(score.overall) && typeof score.meetsExpectations === "boolean"))
+    throw new Error(`${dir}/scorecard.json has no usable score \u2014 run \`score --run ${dir}\` again`);
+  const cfg = exists(join39(dir, "eval.config.json")) ? readJson(join39(dir, "eval.config.json")) : null;
+  return { findings, score, hasFindings: exists(join39(dir, "findings.json")), cfg };
 }
 var key = (f) => `${f.kind ?? "defect"}:${titleKey(f.title)}`;
 function targetRefOf(ref2) {
@@ -31364,8 +31616,8 @@ function gateFailures(r) {
   if (r.scoreDelta !== null && r.scoreDelta < 0) fails.push(`score dropped by ${-r.scoreDelta}`);
   const p0 = r.introduced.filter((f) => f.kind !== "opportunity" && f.severity === "P0");
   if (p0.length) fails.push(`introduced P0 defect(s): ${p0.map((f) => f.title).join("; ")}`);
-  const escalated = r.retitled.filter((p) => p.to.kind !== "opportunity" && p.to.severity === "P0" && p.from.severity !== "P0");
-  if (escalated.length) fails.push(`escalated to P0 defect(s): ${escalated.map((p) => `${p.from.severity}\u2192P0 ${p.to.title}`).join("; ")}`);
+  if (r.worsened.length) fails.push(`severity worsened: ${r.worsened.map((p) => `${p.from.severity}\u2192${p.to.severity} ${p.to.title}`).join("; ")}`);
+  if (r.verdictLost) fails.push("the verdict went from meets to below expectations");
   return fails;
 }
 function compareRuns(baseDir, newDir) {
@@ -31390,6 +31642,12 @@ function compareRuns(baseDir, newDir) {
   }
   resolved = resolvedLeft;
   introduced = introducedLeft;
+  const worst = (fs2) => new Map([...fs2].sort((a, b) => (SEV_ORDER[b.severity] ?? 9) - (SEV_ORDER[a.severity] ?? 9)).map((f) => [key(f), f]));
+  const worstBase = worst(liveBase);
+  const worsened = [...[...worst(liveCur)].flatMap(([k, to]) => worstBase.has(k) ? [{ from: worstBase.get(k), to }] : []), ...retitled].filter(
+    (p) => p.to.kind !== "opportunity" && (SEV_ORDER[p.to.severity] ?? 9) < (SEV_ORDER[p.from.severity] ?? 9)
+  );
+  const verdictLost = !!base.score?.meetsExpectations && cur.score?.meetsExpectations === false && (base.score.bar ?? MEETS_BAR) === (cur.score.bar ?? MEETS_BAR);
   const scoreDelta = base.score && cur.score ? cur.score.overall - base.score.overall : null;
   const warnings = comparabilityWarnings(base, cur);
   const unmeasured = [];
@@ -31428,22 +31686,26 @@ ${resolved.map(line2).join("\n") || "- none"}
 
 ${introduced.map(line2).join("\n") || "- none"}
 
+## Severity worsened (${worsened.length})
+
+${worsened.map((p) => `- ${p.from.severity} \u2192 ${p.to.severity} \xB7 ${p.to.title}`).join("\n") || "- none"}
+
 ## Retitled (same evidence, new title) (${retitled.length})
 
 ${retitled.map((p) => `- ${p.from.title} \u2192 ${p.to.title}`).join("\n") || "- none"}
 `;
-  return { scoreDelta, resolved, introduced, retitled, unmeasured, warnings, md };
+  return { scoreDelta, resolved, introduced, retitled, worsened, verdictLost, unmeasured, warnings, md };
 }
 function runCompare(baseDir, newDir, outDir) {
   const r = compareRuns(baseDir, newDir);
-  writeText(join38(outDir, "COMPARE.md"), r.md);
+  writeText(join39(outDir, "COMPARE.md"), r.md);
   return r;
 }
 
 // src/benchmark.ts
 import { createHash as createHash5, randomInt, randomUUID } from "crypto";
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync23, realpathSync as realpathSync9, statSync as statSync15, writeFileSync as writeFileSync7 } from "fs";
-import { dirname as dirname9, isAbsolute as isAbsolute13, join as join39, relative as relative13, resolve as resolve15 } from "path";
+import { mkdirSync as mkdirSync6, readFileSync as readFileSync23, realpathSync as realpathSync9, statSync as statSync15, writeFileSync as writeFileSync7 } from "fs";
+import { dirname as dirname10, isAbsolute as isAbsolute13, join as join40, relative as relative13, resolve as resolve15 } from "path";
 var MAX_BYTES = 2 * 1024 * 1024;
 var MAX_INPUT_BYTES = 16 * 1024 * 1024;
 var digest = (value) => createHash5("sha256").update(value).digest("hex");
@@ -31523,7 +31785,7 @@ var writeJson2 = (path, data) => {
   writeFileSync7(path, encoded, { flag: "wx" });
 };
 function prepareBenchmark(specPath, out2) {
-  const spec = parseSpec(json(specPath), dirname9(resolve15(specPath)));
+  const spec = parseSpec(json(specPath), dirname10(resolve15(specPath)));
   read(spec.skillFile);
   const files = [.../* @__PURE__ */ new Set([spec.skillFile, ...spec.inputs])].map((path) => ({ path, sha256: inputDigest(path) }));
   const samples = [];
@@ -31536,10 +31798,10 @@ function prepareBenchmark(specPath, out2) {
     [samples[i2], samples[j]] = [samples[j], samples[i2]];
   }
   const plan = { spec, files, protocolSha256: protocolHash(spec, files, samples), samples };
-  mkdirSync5(dirname9(resolve15(out2)), { recursive: true });
-  mkdirSync5(out2);
-  writeJson2(join39(out2, "BENCHMARK.json"), plan);
-  writeJson2(join39(out2, "RESULTS.todo.json"), {
+  mkdirSync6(dirname10(resolve15(out2)), { recursive: true });
+  mkdirSync6(out2);
+  writeJson2(join40(out2, "BENCHMARK.json"), plan);
+  writeJson2(join40(out2, "RESULTS.todo.json"), {
     rows: samples.map((s) => ({
       sampleId: s.id,
       protocolSha256: plan.protocolSha256,
@@ -31554,7 +31816,7 @@ function prepareBenchmark(specPath, out2) {
     }))
   });
   writeFileSync7(
-    join39(out2, "BENCHMARK.md"),
+    join40(out2, "BENCHMARK.md"),
     `# Paired skill utility experiment
 
 Protocol: ${plan.protocolSha256}
@@ -31570,7 +31832,7 @@ The report verifies pair coverage, input/output hashes and numeric contracts, no
   return plan;
 }
 function loadPlan(run2) {
-  const plan = json(join39(run2, "BENCHMARK.json"));
+  const plan = json(join40(run2, "BENCHMARK.json"));
   const spec = parseSpec(plan.spec, run2);
   if (protocolHash(spec, plan.files, plan.samples) !== plan.protocolSha256) throw new Error("Protocol hash changed");
   for (const file of plan.files) if (inputDigest(file.path) !== file.sha256) throw new Error(`Input/skill changed: ${file.path}`);
@@ -31638,10 +31900,10 @@ function blindPacket(run2, plan, rows, sourceSha256) {
 function ingestBenchmarkResults(run2, resultsPath) {
   const plan = loadPlan(run2), raw = read(resultsPath), rows = observations(run2, plan, JSON.parse(raw));
   const packet = blindPacket(run2, plan, rows, digest(raw));
-  writeFileSync7(join39(run2, "IMPORTED-RESULTS.json"), raw, { flag: "wx" });
-  writeJson2(join39(run2, "OBSERVATIONS.json"), { protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows });
-  writeJson2(join39(run2, "BLIND.json"), packet);
-  writeJson2(join39(run2, "JUDGMENTS.todo.json"), {
+  writeFileSync7(join40(run2, "IMPORTED-RESULTS.json"), raw, { flag: "wx" });
+  writeJson2(join40(run2, "OBSERVATIONS.json"), { protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows });
+  writeJson2(join40(run2, "BLIND.json"), packet);
+  writeJson2(join40(run2, "JUDGMENTS.todo.json"), {
     rows: packet.samples.flatMap(
       (s) => s.criteria.map((c2) => ({ sampleId: s.id, criterionId: c2.id, outputSha256: s.outputSha256, reviewSha256: packet.reviewSha256, status: null, note: "" }))
     )
@@ -31649,10 +31911,10 @@ function ingestBenchmarkResults(run2, resultsPath) {
   return packet;
 }
 function judgeBenchmark(run2, judgmentsPath) {
-  const plan = loadPlan(run2), saved = object2(json(join39(run2, "OBSERVATIONS.json")), "observations");
+  const plan = loadPlan(run2), saved = object2(json(join40(run2, "OBSERVATIONS.json")), "observations");
   if (saved.protocolSha256 !== plan.protocolSha256) throw new Error("Observation protocol hash changed");
   const savedRows = array(saved.rows, "observations.rows").map((r) => object2(r, "observation"));
-  const raw = read(join39(run2, "IMPORTED-RESULTS.json"));
+  const raw = read(join40(run2, "IMPORTED-RESULTS.json"));
   if (digest(raw) !== saved.sourceSha256) throw new Error("Imported observations source hash changed");
   const rows = observations(run2, plan, JSON.parse(raw));
   for (const row of rows)
@@ -31662,7 +31924,7 @@ function judgeBenchmark(run2, judgmentsPath) {
     JSON.parse(raw).rows.filter((r) => r.status === "error").map((r) => r.sampleId)
   );
   const packet = blindPacket(run2, plan, rows, digest(raw));
-  if (JSON.stringify(json(join39(run2, "BLIND.json"))) !== JSON.stringify(packet)) throw new Error("Blinded review packet changed after import");
+  if (JSON.stringify(json(join40(run2, "BLIND.json"))) !== JSON.stringify(packet)) throw new Error("Blinded review packet changed after import");
   const rawJudgments = read(judgmentsPath), rawRows = array(object2(JSON.parse(rawJudgments), "judgments").rows, "judgments.rows", 1, 2e5);
   const expected = new Map(
     plan.samples.flatMap((s) => plan.spec.tasks.find((t) => t.id === s.taskId).criteria.map((c2) => [JSON.stringify([s.id, c2.id]), s.id]))
@@ -31723,7 +31985,7 @@ function judgeBenchmark(run2, judgmentsPath) {
   ];
   const report = {
     protocolSha256: plan.protocolSha256,
-    observationsSha256: digest(read(join39(run2, "OBSERVATIONS.json"))),
+    observationsSha256: digest(read(join40(run2, "OBSERVATIONS.json"))),
     judgmentsSha256: digest(rawJudgments),
     summary: {
       wins: pairs.filter((p) => p.delta !== null && p.delta > 0).length,
@@ -31735,7 +31997,7 @@ function judgeBenchmark(run2, judgmentsPath) {
     pairs,
     limitations
   };
-  writeJson2(join39(run2, "BENCHMARK-REPORT.json"), report);
+  writeJson2(join40(run2, "BENCHMARK-REPORT.json"), report);
   const lines = [
     "# Observed paired skill utility",
     "",
@@ -31750,12 +32012,12 @@ function judgeBenchmark(run2, judgmentsPath) {
     ...limitations.map((s) => `- ${s}`),
     ""
   ];
-  writeFileSync7(join39(run2, "BENCHMARK-REPORT.md"), lines.join("\n"), { flag: "wx" });
+  writeFileSync7(join40(run2, "BENCHMARK-REPORT.md"), lines.join("\n"), { flag: "wx" });
   return report;
 }
 
 // src/sarif.ts
-import { join as join40, relative as relative14, sep as sep11 } from "path";
+import { join as join41, relative as relative14, sep as sep11 } from "path";
 var LEVEL = { P0: "error", P1: "warning", P2: "note" };
 function buildSarif(cfg, doc, runDir) {
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
@@ -31805,20 +32067,20 @@ function buildSarif(cfg, doc, runDir) {
   };
 }
 function writeSarif(runDir, out2) {
-  const cfg = readJson(join40(runDir, "eval.config.json"));
+  const cfg = readJson(join41(runDir, "eval.config.json"));
   const doc = readFindings(runDir);
-  const p = join40(out2 ?? runDir, "eval.sarif");
+  const p = join41(out2 ?? runDir, "eval.sarif");
   writeJson(p, buildSarif(cfg, doc, runDir));
   return p;
 }
 
 // src/clean.ts
 import { readdirSync as readdirSync6, rmSync as rmSync7 } from "fs";
-import { join as join41 } from "path";
+import { join as join42 } from "path";
 var DERIVED = ["VERIFY.todo.json", "VERIFY.md", "VERIFY.json", "VERIFY.honeypots.json", "index.html", "index.md", "eval.sarif"];
 function clean(runDir, opts = {}) {
   const removed = [];
-  if (exists(runDir) && !exists(join41(runDir, "eval.config.json"))) {
+  if (exists(runDir) && !exists(join42(runDir, "eval.config.json"))) {
     throw new Error(`refusing to clean ${runDir}: not an ultraeval run (no eval.config.json)`);
   }
   if (opts.all) {
@@ -31829,7 +32091,7 @@ function clean(runDir, opts = {}) {
     return removed;
   }
   for (const name2 of DERIVED) {
-    const p = join41(runDir, name2);
+    const p = join42(runDir, name2);
     if (exists(p)) {
       rmSync7(p, { force: true });
       removed.push(p);
@@ -31838,8 +32100,8 @@ function clean(runDir, opts = {}) {
   if (exists(runDir)) {
     for (const e of readdirSync6(runDir)) {
       if (/^VERIFY\.(todo\.|honeypots\.)?\d+\.(json|md)$/.test(e)) {
-        rmSync7(join41(runDir, e), { force: true });
-        removed.push(join41(runDir, e));
+        rmSync7(join42(runDir, e), { force: true });
+        removed.push(join42(runDir, e));
       }
     }
   }
@@ -31847,12 +32109,12 @@ function clean(runDir, opts = {}) {
 }
 
 // src/oneshot.ts
-import { join as join43 } from "path";
+import { join as join44 } from "path";
 
 // src/templates.ts
-import { dirname as dirname10, join as join42 } from "path";
+import { dirname as dirname11, join as join43 } from "path";
 function skillRefPath(engineAbs, name2) {
-  const candidates = [join42(dirname10(engineAbs), "..", "references", name2), join42(dirname10(engineAbs), "..", "skills", "ultraeval", "references", name2)];
+  const candidates = [join43(dirname11(engineAbs), "..", "references", name2), join43(dirname11(engineAbs), "..", "skills", "ultraeval", "references", name2)];
   return candidates.find(exists) ?? candidates[0];
 }
 var calibrationFixturePath = (engineAbs) => skillRefPath(engineAbs, "calibration-run.json");
@@ -32322,9 +32584,9 @@ function findingsSchema() {
 // src/oneshot.ts
 function oneshotRun(opts, engineAbs) {
   const { cfg, runDir, gitignore } = initRun({ ...opts, mode: "audit", oneshot: true });
-  const written = [join43(runDir, "eval.config.json")];
+  const written = [join44(runDir, "eval.config.json")];
   const w = (rel2, content) => {
-    const p = join43(runDir, rel2);
+    const p = join44(runDir, rel2);
     writeText(p, content);
     written.push(p);
   };
@@ -32338,17 +32600,17 @@ function oneshotRun(opts, engineAbs) {
 
 // src/plan.ts
 import { rmSync as rmSync8 } from "fs";
-import { join as join44 } from "path";
+import { join as join45 } from "path";
 function planRun(runDir, engineAbs, opts = {}) {
-  let cfg = readJson(join44(runDir, "eval.config.json"));
+  let cfg = readJson(join45(runDir, "eval.config.json"));
   const written = [];
   const w = (rel2, content) => {
-    const p = join44(runDir, rel2);
+    const p = join45(runDir, rel2);
     writeText(p, content);
     written.push(p);
   };
   if (cfg.oneshot || cfg.provenance?.profile) {
-    rmSync8(join44(runDir, "ONESHOT.md"), { force: true });
+    rmSync8(join45(runDir, "ONESHOT.md"), { force: true });
     const { oneshot: _oneshot, ...rest } = cfg;
     cfg = rest;
     if (cfg.provenance?.profile) {
@@ -32357,13 +32619,13 @@ function planRun(runDir, engineAbs, opts = {}) {
     }
   }
   cfg = { ...cfg, panel: [...JUDGE_LENSES] };
-  writeJson(join44(runDir, "eval.config.json"), cfg);
-  written.push(join44(runDir, "eval.config.json"));
+  writeJson(join45(runDir, "eval.config.json"), cfg);
+  written.push(join45(runDir, "eval.config.json"));
   if (opts.eco === true) {
-    rmSync8(join44(runDir, "eval.workflow.mjs"), { force: true });
+    rmSync8(join45(runDir, "eval.workflow.mjs"), { force: true });
     w("RUNBOOK.md", runbookMd(cfg, runDir, engineAbs));
   } else {
-    rmSync8(join44(runDir, "RUNBOOK.md"), { force: true });
+    rmSync8(join45(runDir, "RUNBOOK.md"), { force: true });
     w("eval.workflow.mjs", workflowScript(cfg, runDir, engineAbs));
   }
   for (const [name2, content] of Object.entries(agentContracts(cfg, runDir, engineAbs))) w(`agents/${name2}.md`, content);
@@ -32378,15 +32640,15 @@ function planRun(runDir, engineAbs, opts = {}) {
 // src/fix.ts
 import { spawnSync as spawnSync3 } from "child_process";
 import { statSync as statSync16 } from "fs";
-import { isAbsolute as isAbsolute14, join as join45, resolve as resolve16 } from "path";
+import { isAbsolute as isAbsolute14, join as join46, resolve as resolve16 } from "path";
 function loadBacklog(runDir) {
-  const blPath = join45(runDir, "BACKLOG.json");
+  const blPath = join46(runDir, "BACKLOG.json");
   if (!exists(blPath)) throw new Error("no BACKLOG.json \u2014 run `backlog --run <run> --tdd` first, then fix");
-  return { cfg: readJson(join45(runDir, "eval.config.json")), backlog: readJson(blPath) };
+  return { cfg: readJson(join46(runDir, "eval.config.json")), backlog: readJson(blPath) };
 }
 function targetInvariants(targetAbs) {
   const lines = [];
-  const pkgPath = join45(targetAbs, "package.json");
+  const pkgPath = join46(targetAbs, "package.json");
   if (exists(pkgPath)) {
     const pkg = readJson(pkgPath);
     if (pkg.scripts?.test) lines.push(`- Full test suite green before committing: run the target's \`test\` script (\`${pkg.scripts.test}\`).`);
@@ -32397,10 +32659,10 @@ function targetInvariants(targetAbs) {
 }
 function agentContract(t, cfg, runDir, engineAbs) {
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
-  const absTargets = t.targets.map((x) => isAbsolute14(x) ? x : join45(targetAbs, x));
-  const redFile = isAbsolute14(t.red.testFile) ? t.red.testFile : join45(targetAbs, t.red.testFile);
+  const absTargets = t.targets.map((x) => isAbsolute14(x) ? x : join46(targetAbs, x));
+  const redFile = isAbsolute14(t.red.testFile) ? t.red.testFile : join46(targetAbs, t.red.testFile);
   const deps = t.dependsOn.length ? `
-Depends on: ${t.dependsOn.join(", ")} \u2014 confirm each is \`status: "done"\` in \`${join45(runDir, "BACKLOG.json")}\` before starting; if not, STOP and report.` : "";
+Depends on: ${t.dependsOn.join(", ")} \u2014 confirm each is \`status: "done"\` in \`${join46(runDir, "BACKLOG.json")}\` before starting; if not, STOP and report.` : "";
   return `# Fix agent: ${t.id} \u2014 ${t.title}  (${t.priority} \xB7 ${t.kind})
 
 You are an AUTONOMOUS fix agent. Fix exactly ONE task in the target repo, test-first. Do not widen scope; do not stop early.
@@ -32444,12 +32706,12 @@ function emitFixAgents(runDir, engineAbs, opts = {}) {
   }
   const written = [];
   for (const t of tasks) {
-    const p = join45(runDir, "fixes", "agents", `${t.id}.agent.md`);
+    const p = join46(runDir, "fixes", "agents", `${t.id}.agent.md`);
     writeText(p, agentContract(t, cfg, runDir, engineAbs));
     written.push(p);
   }
   if (opts.workflow) {
-    const p = join45(runDir, "fix.workflow.mjs");
+    const p = join46(runDir, "fix.workflow.mjs");
     writeText(p, fixWorkflow(tasks, runDir, engineAbs));
     written.push(p);
   }
@@ -32525,7 +32787,7 @@ function verifyFix(runDir, taskId, opts = {}) {
     task.status = "done";
     task.verifiedAt = (/* @__PURE__ */ new Date()).toISOString();
     result.verifiedAt = task.verifiedAt;
-    writeJson(join45(runDir, "BACKLOG.json"), backlog);
+    writeJson(join46(runDir, "BACKLOG.json"), backlog);
   }
   return result;
 }
@@ -32536,255 +32798,6 @@ function formatVerifyFix(r) {
 // src/rejudge.ts
 import { cpSync, mkdirSync as mkdirSync7 } from "fs";
 import { join as join47 } from "path";
-
-// src/score.ts
-import { execFileSync as execFileSync4 } from "child_process";
-import { appendFileSync, mkdirSync as mkdirSync6 } from "fs";
-import { dirname as dirname11, join as join46 } from "path";
-function readJudges(runDir) {
-  const p = join46(runDir, "judges.jsonl");
-  if (!exists(p)) return [];
-  const out2 = [];
-  const lines = readText(p).split("\n");
-  for (let i2 = 0; i2 < lines.length; i2++) {
-    const line2 = (lines[i2] ?? "").trim();
-    if (!line2) continue;
-    const where = `judges.jsonl:${i2 + 1}`;
-    let parsed2;
-    try {
-      parsed2 = JSON.parse(line2);
-    } catch {
-      throw new Error(`${where}: not valid JSON \u2014 repair or remove the line; a malformed verdict is never dropped silently (a dissenting judge would vanish)`);
-    }
-    if (!parsed2 || typeof parsed2 !== "object" || Array.isArray(parsed2))
-      throw new Error(`${where}: expected a JSON object verdict, got ${Array.isArray(parsed2) ? "an array" : typeof parsed2}`);
-    out2.push(parsed2);
-  }
-  return out2;
-}
-function judgeLabel(i2, j) {
-  const lens = typeof j?.lens === "string" && j.lens ? ` (lens=${j.lens})` : "";
-  return `judges.jsonl judge ${i2 + 1}${lens}`;
-}
-function validateJudges(cfg, judges) {
-  const dims = cfg.dimensions ?? [];
-  const known = new Set(dims.map((d) => d.id));
-  judges.forEach((j, i2) => {
-    const where = judgeLabel(i2, j);
-    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error(`${where}: expected a JSON object verdict`);
-    if (!Array.isArray(j.dimensionScores))
-      throw new Error(
-        `${where}: dimensionScores must be an array of {id, score} \u2014 one score per configured dimension (${dims.map((d) => d.id).join(", ") || "none configured"})`
-      );
-    if (j.meetsExpectations !== void 0 && typeof j.meetsExpectations !== "boolean")
-      throw new Error(`${where}: meetsExpectations must be a boolean when present`);
-    const seen = /* @__PURE__ */ new Set();
-    for (const s of j.dimensionScores) {
-      if (!s || typeof s !== "object" || typeof s.id !== "string" || !s.id)
-        throw new Error(`${where}: every dimensionScores entry needs a non-empty string dimension id`);
-      if (typeof s.score !== "number" || !Number.isFinite(s.score))
-        throw new Error(`${where}: score for "${s.id}" must be a finite number 0-${MAX_DIMENSION_SCORE}, got ${JSON.stringify(s.score)}`);
-      if (s.score < 0 || s.score > MAX_DIMENSION_SCORE)
-        throw new Error(`${where}: score ${s.score} for "${s.id}" is outside the 0-${MAX_DIMENSION_SCORE} rubric range`);
-      if (dims.length && !known.has(s.id))
-        throw new Error(`${where}: unknown dimension "${s.id}" \u2014 the configured rubric is ${dims.map((d) => d.id).join(", ")}`);
-      if (seen.has(s.id))
-        throw new Error(`${where}: dimension "${s.id}" is scored more than once \u2014 one score per dimension (a repeat double-weights one opinion)`);
-      seen.add(s.id);
-      if (s.rationale !== void 0 && typeof s.rationale !== "string") throw new Error(`${where}: rationale for "${s.id}" must be a string when present`);
-    }
-    const missing = dims.filter((d) => !seen.has(d.id)).map((d) => d.id);
-    if (missing.length) throw new Error(`${where}: no score for configured dimension(s) ${missing.join(", ")} \u2014 every dimension must be scored exactly once`);
-  });
-}
-function isCalibrated(cal) {
-  if (!cal || typeof cal !== "object" || cal.passed !== true) return false;
-  const scores = cal.scores;
-  if (!scores || typeof scores !== "object" || Array.isArray(scores)) return false;
-  return CALIBRATION_FIXTURE.every((d) => {
-    const v = scores[d.id];
-    return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_DIMENSION_SCORE && Math.abs(v - d.expected) <= d.tolerance;
-  });
-}
-function computeScore(cfg, judges, doc, opts = {}) {
-  validateJudges(cfg, judges);
-  const dims = cfg.dimensions ?? [];
-  const dimensions = dims.map((d) => {
-    const scores = judges.flatMap((j) => (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => s.score)).filter((n) => typeof n === "number");
-    const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
-    const spread = scores.length > 1 ? Number((Math.max(...scores) - Math.min(...scores)).toFixed(2)) : 0;
-    return { id: d.id, name: d.name, weight: d.weight, score: Number(avg.toFixed(2)), spread };
-  });
-  const totalWeight = dimensions.reduce((a, b) => a + b.weight, 0) || 1;
-  const weighted = dimensions.reduce((a, b) => a + b.score / 5 * b.weight, 0) / totalWeight;
-  const overall = Math.round(weighted * 100);
-  const bar = cfg.meetsBar ?? MEETS_BAR;
-  const avgSpread = dimensions.length ? dimensions.reduce((a, b) => a + (b.spread ?? 0), 0) / dimensions.length : 0;
-  const agreement = judges.length > 1 ? Number((1 - avgSpread / 5).toFixed(2)) : void 0;
-  const liveP0 = (doc.findings ?? []).some((f) => f.status !== "dismissed" && f.kind !== "opportunity" && f.severity === "P0");
-  const judgeSaysNo = judges.length > 0 && judges.some((j) => j.meetsExpectations === false);
-  const calibrated = judges.filter((j) => isCalibrated(j.calibration)).length;
-  const judgesCalibrated = judges.length ? `${calibrated}/${judges.length}` : void 0;
-  const calibrationVeto = judges.length > 0 && calibrated === 0;
-  const authors = judges.map((j) => j.author).filter((a) => typeof a === "string" && a.length > 0);
-  const judgesIndependent = judges.length > 1 && authors.length === judges.length ? new Set(authors).size > 1 : void 0;
-  const expected = cfg.panel?.length;
-  const lenses = new Set(judges.map((j, i2) => typeof j.lens === "string" && j.lens.trim().toLowerCase() || i2)).size;
-  const missingFrom = (planned) => planned !== void 0 && judges.length > 0 ? Math.max(0, planned - lenses) : 0;
-  const missingJudges = missingFrom(expected);
-  const panelVeto = missingFrom(expected !== void 0 && opts.panelCut !== void 0 ? Math.min(expected, opts.panelCut) : expected) > 0;
-  const meetsBase = !liveP0 && !judgeSaysNo && !calibrationVeto && !panelVeto;
-  const meetsExpectations = meetsBase && overall >= bar;
-  const overallWith = (dimId, delta) => {
-    const ws = dimensions.map((x) => ({ w: Math.max(0, x.weight + (x.id === dimId ? delta : 0)), s: x.score }));
-    const tot = ws.reduce((a, b) => a + b.w, 0) || 1;
-    return Math.round(ws.reduce((a, b) => a + b.s / 5 * b.w, 0) / tot * 100);
-  };
-  const flips = dimensions.filter((d) => [0.05, -0.05].some((delta) => (meetsBase && overallWith(d.id, delta) >= bar) !== meetsExpectations)).map((d) => d.id);
-  const sensitivity = { robust: flips.length === 0, flips };
-  const reason = liveP0 ? "an unresolved P0 finding caps meets-expectations at false" : judgeSaysNo ? "a judge ruled it does not meet expectations" : calibrationVeto ? "no judge passed calibration on the golden fixture \u2014 an uncalibrated panel cannot green-light the verdict" : panelVeto ? `${missingJudges} of ${expected} planned judges left no verdict in judges.jsonl (one lens = one judge) \u2014 dispatch the missing judge(s), or record the cut in runs/budget.md as "judges: ${expected} lenses -> <kept>"` : overall < bar ? `weighted score ${overall} is below the ${bar} bar` : `no P0, judges agree, score ${overall} >= ${bar}`;
-  return {
-    overall,
-    maxScore: 100,
-    meetsExpectations,
-    bar,
-    dimensions,
-    judges: judges.length,
-    ...missingJudges ? { judgesExpected: expected } : {},
-    ...agreement !== void 0 ? { agreement } : {},
-    reason,
-    sensitivity,
-    ...judgesCalibrated ? { judgesCalibrated } : {},
-    ...judgesIndependent !== void 0 ? { judgesIndependent } : {}
-  };
-}
-var JUDGE_CUT_RE = /\bjudges?\b.*?(?:->|→)\s*(\d+)/i;
-var isJudgeCut = (line2) => JUDGE_CUT_RE.test(line2);
-function recordedPanel(runDir) {
-  const p = join46(runDir, "runs", "budget.md");
-  if (!exists(p)) return void 0;
-  const kept = readText(p).split("\n").map((l) => JUDGE_CUT_RE.exec(l)?.[1]).filter((n) => n !== void 0).map(Number);
-  return kept.length ? Math.min(...kept) : void 0;
-}
-function readRatedFindings(runDir) {
-  if (!exists(join46(runDir, "findings.json")))
-    throw new Error("no findings.json \u2014 the verdict depends on the live P0 findings; run the Findings stage and `check` first");
-  const doc = readFindings(runDir);
-  for (const f of doc.findings)
-    if (f.status !== "dismissed" && !VALID_SEVERITIES.includes(f.severity))
-      throw new Error(
-        `${join46(runDir, "findings.json")}: ${f.id ?? "a finding"} has severity ${JSON.stringify(f.severity)} (expected P0|P1|P2) \u2014 run \`check\` and repair it first`
-      );
-  return doc;
-}
-function scoreRun(runDir) {
-  const cfg = readJson(join46(runDir, "eval.config.json"));
-  const judges = readJudges(runDir);
-  if (!judges.length) throw new Error("no judge verdicts in judges.jsonl \u2014 the Judge phase has not run; dispatch judges (agents/judge.md) first");
-  const doc = readRatedFindings(runDir);
-  const sc = computeScore(cfg, judges, doc, { panelCut: recordedPanel(runDir) });
-  if (cfg.provenance) sc.provenance = cfg.provenance;
-  if (cfg.oneshot) sc.oneshot = true;
-  sc.scoredAt = (/* @__PURE__ */ new Date()).toISOString();
-  writeJson(join46(runDir, "scorecard.json"), sc);
-  return sc;
-}
-function appendHistory(runDir, file) {
-  const scPath = join46(runDir, "scorecard.json");
-  if (!exists(scPath)) throw new Error("no scorecard.json \u2014 run `score --run <run>` first, then --history");
-  const sc = readJson(scPath);
-  const doc = readFindings(runDir);
-  const live = (doc.findings ?? []).filter((f) => f.status !== "dismissed");
-  const commit = sc.provenance?.targetGit?.commit;
-  const protocol = sc.provenance?.protocolVersion;
-  const rubric = sc.provenance?.rubricVersion;
-  const entry2 = {
-    scoredAt: sc.scoredAt ?? (/* @__PURE__ */ new Date()).toISOString(),
-    ...commit ? { commit } : {},
-    overall: sc.overall,
-    meetsExpectations: sc.meetsExpectations,
-    bar: sc.bar,
-    agreement: sc.agreement,
-    counts: {
-      p0: live.filter((f) => f.kind !== "opportunity" && f.severity === "P0").length,
-      p1: live.filter((f) => f.kind !== "opportunity" && f.severity === "P1").length,
-      p2: live.filter((f) => f.kind !== "opportunity" && f.severity === "P2").length,
-      opps: live.filter((f) => f.kind === "opportunity").length
-    },
-    ...protocol ? { protocol } : {},
-    ...rubric ? { rubric } : {},
-    ...sc.oneshot ? { oneshot: true } : {}
-  };
-  mkdirSync6(dirname11(file), { recursive: true });
-  appendFileSync(file, `${JSON.stringify(entry2)}
-`);
-  return entry2;
-}
-function targetGitRoot(dir) {
-  try {
-    return execFileSync4("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
-  } catch {
-    return null;
-  }
-}
-function defaultLedgerPath(runDir) {
-  const cfg = readJson(join46(runDir, "eval.config.json"));
-  const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
-  const base = targetGitRoot(targetAbs) ?? process.cwd();
-  return join46(base, "evals", "history.jsonl");
-}
-function readHistory2(file, corrupt = []) {
-  if (!exists(file)) return [];
-  const out2 = [];
-  readText(file).split("\n").forEach((l, i2) => {
-    if (!l.trim()) return;
-    try {
-      out2.push(JSON.parse(l));
-    } catch {
-      corrupt.push(i2 + 1);
-    }
-  });
-  return out2;
-}
-function formatHistory(entries, file) {
-  const lines = [`history  ${file}  (${entries.length} run${entries.length === 1 ? "" : "s"})`];
-  let prev;
-  for (const e of entries) {
-    const when = (e.scoredAt ?? "").slice(0, 10) || "----------";
-    const sha2 = e.commit ? e.commit.slice(0, 7) : "-------";
-    const verdict = e.meetsExpectations ? "MEETS" : "below";
-    const delta = prev === void 0 ? "" : ` (${e.overall - prev >= 0 ? "+" : ""}${e.overall - prev})`;
-    const c2 = e.counts ?? { p0: 0, p1: 0, p2: 0, opps: 0 };
-    const agr = ` \xB7 agr ${e.agreement !== void 0 ? e.agreement : "\u2014"}`;
-    lines.push(`  ${when}  ${sha2}  ${String(e.overall).padStart(3)}/${e.bar} ${verdict}${delta}  P0/P1/P2 ${c2.p0}/${c2.p1}/${c2.p2} \xB7 opp ${c2.opps}${agr}`);
-    prev = e.overall;
-  }
-  const protocols = new Set(entries.map((e) => e.protocol).filter((v) => !!v));
-  const rubrics = new Set(entries.map((e) => e.rubric).filter((v) => !!v));
-  if (protocols.size > 1 || rubrics.size > 1)
-    lines.push(
-      `  ! entries span multiple versions (protocol ${[...protocols].join("/") || "?"}, rubric ${[...rubrics].join("/") || "?"}) \u2014 scores across a version bump are not directly comparable`
-    );
-  return lines.join("\n");
-}
-function formatScore(sc) {
-  const head = `${sc.meetsExpectations ? "MEETS" : "BELOW"} expectations \u2014 ${sc.overall}/100 (${sc.judges}${sc.judgesExpected ? ` of ${sc.judgesExpected}` : ""} judge${sc.judges === 1 && !sc.judgesExpected ? "" : "s"}${sc.judgesCalibrated ? `, ${sc.judgesCalibrated} calibrated` : ""})`;
-  const lines = [head, ...sc.dimensions.map((d) => `  ${d.score.toFixed(1)}/5  ${d.name} (w=${d.weight})`), `  -> ${sc.reason}`];
-  if (sc.sensitivity) {
-    lines.push(
-      sc.sensitivity.robust ? "  weights: verdict robust to \xB10.05 shifts" : `  weights: verdict flips under a \xB10.05 shift of ${sc.sensitivity.flips.join(", ")}`
-    );
-  }
-  if (sc.judgesIndependent === false) lines.push("  panel: single-author \u2014 agreement is self-consistency, not independence");
-  if (sc.provenance) {
-    const p = sc.provenance;
-    const sha2 = p.targetGit ? ` \xB7 target ${p.targetGit.commit.slice(0, 7)}${p.targetGit.dirty ? "*" : ""}` : "";
-    lines.push(`  engine ${p.engineVersion} \xB7 protocol ${p.protocolVersion} \xB7 rubric ${p.rubricVersion}${sha2}`);
-  }
-  return lines.join("\n");
-}
-
-// src/rejudge.ts
 var COPY_FILES = ["eval.config.json", "dimensions.json", "findings.json", "RESULTS.md", "SUMMARY.md", "TEST-PLAN.md", "VERIFY.json"];
 var COPY_DIRS = ["research", "runs"];
 function rejudgeRun(runDir, outDir, engineAbs) {

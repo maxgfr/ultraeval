@@ -195,12 +195,57 @@ describe("compare — CI regression gate", () => {
     expect(gateFailures(r).join(" ")).toMatch(/P0/); // escalation still fails the gate
   });
 
-  it("gate does NOT fail on a retitle that stays below P0 (no false escalation) (FIX-011)", () => {
+  it("a retitle that gets worse below P0 is named as such, not as a P0 (FIX-011)", () => {
     const base = runDir([{ ...f("bug"), severity: "P2", evidence: [{ ref: "src/app.js:3" }] }], 80);
     const cur = runDir([{ ...f("bug, clarified"), severity: "P1", evidence: [{ ref: "src/app.js:3" }] }], 85);
     const r = compareRuns(base, cur);
     expect(r.retitled.length).toBe(1);
-    expect(gateFailures(r).join(" ")).not.toMatch(/P0/);
+    expect(gateFailures(r)).toEqual(["severity worsened: P2→P1 bug, clarified"]);
+    expect(gateFailures(compareRuns(cur, cur))).toEqual([]);
+  });
+
+  it("gate fails when the same finding gets a worse severity, and only then", () => {
+    const at = (severity: string) => runDir([{ ...f("bug A"), severity }], 85);
+    const [p0, p1, p2] = ["P0", "P1", "P2"].map(at) as [string, string, string];
+    expect(gateFailures(compareRuns(p1, p0)).join(" ")).toMatch(/P1→P0 bug A/);
+    expect(gateFailures(compareRuns(p2, p1)).join(" ")).toMatch(/P2→P1 bug A/);
+    expect(gateFailures(compareRuns(p0, p1))).toEqual([]);
+    expect(compareRuns(p1, p0).md).toMatch(/P1 → P0 · bug A/);
+    // A second finding under a title both runs have hides neither.
+    const twice = runDir(
+      [
+        { ...f("bug A"), severity: "P0" },
+        { ...f("bug A", "b:9"), severity: "P2" },
+      ],
+      85,
+    );
+    expect(gateFailures(compareRuns(p1, twice)).join(" ")).toMatch(/P1→P0/);
+  });
+
+  it("gate fails when the verdict is lost at an equal score", () => {
+    const base = runDir([f("a")], 85);
+    const cur = runDir([f("a")], 85);
+    writeFileSync(join(cur, "scorecard.json"), JSON.stringify({ overall: 85, meetsExpectations: false }));
+    expect(gateFailures(compareRuns(base, cur)).join(" ")).toMatch(/meets to below/);
+    expect(gateFailures(compareRuns(cur, base))).toEqual([]);
+  });
+
+  it("refuses a broken record on either side instead of reading it as empty", () => {
+    const good = runDir([f("a")], 80);
+    const broken = (name: string, value: unknown) => {
+      const d = runDir([f("a")], 80);
+      writeFileSync(join(d, name), JSON.stringify(value));
+      return d;
+    };
+    for (const [bad, why] of [
+      [broken("findings.json", { error: "crash" }), /"findings" array/],
+      [broken("findings.json", { findings: [{ ...f("a"), severity: "critical" }] }), /severity "critical"/],
+      [broken("scorecard.json", {}), /no usable score/],
+      [broken("scorecard.json", { overall: "80", meetsExpectations: true }), /no usable score/],
+    ] as const) {
+      expect(() => compareRuns(good, bad)).toThrow(why);
+      expect(() => compareRuns(bad, good)).toThrow(why);
+    }
   });
 });
 
