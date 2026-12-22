@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.33.29](https://github.com/maxgfr/ultraeval/compare/v1.33.28...v1.33.29) (2026-12-22)
+
+### Bug Fixes
+
+* count a crashed run as a crash even when it is over budget ([e8cb3d5](https://github.com/maxgfr/ultraeval/commit/e8cb3d5e2ee6145eeed66e580e4765d9f67e5468))
+* fail the comparison gate on a worse severity or a broken record ([c2a17c5](https://github.com/maxgfr/ultraeval/commit/c2a17c53ab27cc169bdfb3691288f88b37efba8f))
+* give every task its own RED test and run it ([52a4e05](https://github.com/maxgfr/ultraeval/commit/52a4e0552290ca28484e9cd215caeb0e55f206e8))
+* make the P0 score probe able to fail ([0624369](https://github.com/maxgfr/ultraeval/commit/06243691735c1d04f9f0483e4e28a7f27e6d3c20))
+* never count a missing, partial or broken record as a pass ([914802f](https://github.com/maxgfr/ultraeval/commit/914802fb8f5eef7b4b1a7c280c8c13989c832a73))
+* refuse to rejudge into a folder that holds a run ([8ed3f23](https://github.com/maxgfr/ultraeval/commit/8ed3f23533efcd9689396aa65028552bc55ada11))
+* send an --eco run to its runbook in status ([26cb23c](https://github.com/maxgfr/ultraeval/commit/26cb23c37e5fb19e219bca1b34b233a157f8ae36))
+
 ## [1.33.28](https://github.com/maxgfr/ultraeval/compare/v1.33.27...v1.33.28) (2026-12-22)
 
 

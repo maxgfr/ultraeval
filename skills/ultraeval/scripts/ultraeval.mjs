@@ -29903,7 +29903,7 @@ import { lstatSync as lstatSync5, readdirSync as readdirSync4, statSync as statS
 import { join as join32, posix as posix9, relative as relative11, sep as sep9 } from "path";
 
 // src/types.ts
-var VERSION = "1.33.28";
+var VERSION = "1.33.29";
 var CAPS = {
   maxVerify: 60,
   // claim<->evidence pairs a single verify worklist emits
