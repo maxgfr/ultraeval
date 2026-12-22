@@ -3,7 +3,7 @@ name: ultraeval
 description: Evaluate a skill or codebase against grounded criteria and produce a prioritized, test-driven remediation backlog. Use only when the user explicitly asks for ultraeval or an evaluation of a skill or codebase. E.g. "score this repo", "is this skill production-ready?", "does this skill really help?", "évalue ce projet".
 license: MIT
 metadata:
-  version: 1.33.27
+  version: 1.33.28
 ---
 
 # ultraeval
