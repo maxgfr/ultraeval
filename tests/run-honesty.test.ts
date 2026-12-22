@@ -211,6 +211,23 @@ describe("verify — an ungraded worklist is not a pass", () => {
     expect(r.ok).toBe(true);
     expect(r.warnings.join(" ")).toMatch(/10 cited pair\(s\) beyond the 60-pair cap/);
   });
+
+  it("a finding wholly beyond the cap fails the gate, which says how to grade it", () => {
+    const run = initialized();
+    const findings = Array.from({ length: 62 }, (_, i) => finding({ id: `F${i + 1}`, title: `t${i + 1}`, evidence: [{ ref: `app.js:${i + 1}` }] }));
+    json(run, "findings.json", { findings });
+    const grade = (max?: number) => {
+      const pairs = runVerify(run, { maxVerify: max }).pairs.map((p) => ({ ...p, verdict: "supported" }));
+      json(run, "v.json", { pairs });
+      applyVerdicts(run, "v.json");
+      return checkRun(run, { semantic: true, requireVerify: true });
+    };
+    const capped = grade();
+    expect(capped.ok).toBe(false);
+    expect(capped.errors.join(" ")).toMatch(/verify --max-verify 62/);
+    expect(capped.warnings.join(" ")).not.toMatch(/does not require one/);
+    expect(grade(62).ok).toBe(true);
+  });
 });
 
 describe("brainstorm --rank", () => {

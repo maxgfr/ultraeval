@@ -30929,7 +30929,12 @@ function checkRun(runDir, opts = {}) {
         }
         const ungraded = (p) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}\u241F${p.evidenceRef}`);
         const uncovered = expectedPairs.filter(ungraded);
-        const ungradedBeyondCap = beyondCap.filter(ungraded).length;
+        const pendingBeyondCap = beyondCap.filter((p) => pending.includes(p.claimId)).length;
+        if (pendingBeyondCap)
+          errors.push(
+            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap \u2014 re-run \`verify --max-verify ${expectedPairs.length + beyondCap.length}\` to grade them too`
+          );
+        const ungradedBeyondCap = beyondCap.filter((p) => ungraded(p) && !pending.includes(p.claimId)).length;
         if (ungradedBeyondCap)
           warnings.push(
             `${ungradedBeyondCap} cited pair(s) beyond the ${CAPS.maxVerify}-pair cap carry no verdict \u2014 this gate does not require one; report them as unverified or re-run verify with a higher --max-verify`

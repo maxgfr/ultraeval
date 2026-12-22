@@ -223,7 +223,14 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
         }
         const ungraded = (p: { claimId: string; evidenceRef: string }) => !findingLevel.has(p.claimId) && !pairKeys.has(`${p.claimId}␟${p.evidenceRef}`);
         const uncovered = expectedPairs.filter(ungraded);
-        const ungradedBeyondCap = beyondCap.filter(ungraded).length;
+        // A finding with no verdict at all already fails above: only the extra
+        // evidence of an adjudicated finding is excused by the cap.
+        const pendingBeyondCap = beyondCap.filter((p) => pending.includes(p.claimId)).length;
+        if (pendingBeyondCap)
+          errors.push(
+            `--require-verify: ${pendingBeyondCap} pair(s) of those findings lie beyond the ${CAPS.maxVerify}-pair cap — re-run \`verify --max-verify ${expectedPairs.length + beyondCap.length}\` to grade them too`,
+          );
+        const ungradedBeyondCap = beyondCap.filter((p) => ungraded(p) && !pending.includes(p.claimId)).length;
         if (ungradedBeyondCap)
           warnings.push(
             `${ungradedBeyondCap} cited pair(s) beyond the ${CAPS.maxVerify}-pair cap carry no verdict — this gate does not require one; report them as unverified or re-run verify with a higher --max-verify`,
