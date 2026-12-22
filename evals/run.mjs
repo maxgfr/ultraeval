@@ -121,19 +121,25 @@ function scoreProbe() {
   const dir = mkdtempSync(join(tmpdir(), "ue-eval-score-"));
   try {
     cpSync(SAMPLE, dir, { recursive: true });
-    writeFileSync(
-      join(dir, "judges.jsonl"),
-      [
-        JSON.stringify({ lens: "a", dimensionScores: [{ id: "security", score: 4 }, { id: "correctness", score: 5 }], meetsExpectations: false }),
-        JSON.stringify({ lens: "b", dimensionScores: [{ id: "security", score: 3 }, { id: "correctness", score: 5 }], meetsExpectations: false }),
-      ].join("\n"),
-    );
+    // Calibrated judges who all say yes: the live P0 is the only thing left to cap the verdict.
+    const calibration = { scores: { grounding: 1, coverage: 4, docs: 2 }, passed: true };
+    const judge = (lens) => JSON.stringify({ lens, dimensionScores: [{ id: "security", score: 4 }, { id: "correctness", score: 5 }], meetsExpectations: true, calibration });
+    writeFileSync(join(dir, "judges.jsonl"), [judge("a"), judge("b")].join("\n"));
     if (run(["score", "--run", dir]).status !== 0) return fail("[score] score command failed");
     if (!existsSync(join(dir, "scorecard.json"))) return fail("[score] no scorecard.json written");
     const sc = JSON.parse(readFileSync(join(dir, "scorecard.json"), "utf8"));
     if (typeof sc.overall !== "number") return fail("[score] scorecard has no numeric overall");
     if (sc.meetsExpectations !== false) return fail("[score] sample-run has a live P0 — meets-expectations must be false");
     pass(`[score] scorecard overall=${sc.overall}/100, meets-expectations=false (P0 present)`);
+
+    // GREEN: same judges, same scores, the P0 dismissed.
+    const fp = join(dir, "findings.json");
+    const doc = JSON.parse(readFileSync(fp, "utf8"));
+    for (const f of doc.findings) if (f.severity === "P0") f.status = "dismissed";
+    writeFileSync(fp, JSON.stringify(doc));
+    if (run(["score", "--run", dir]).status !== 0) return fail("[score] score command failed without the P0");
+    if (JSON.parse(readFileSync(join(dir, "scorecard.json"), "utf8")).meetsExpectations !== true) return fail("[score] the verdict is false without the P0 too — the probe above proves nothing");
+    pass("[score] the same panel meets expectations once the P0 is gone");
   } catch (e) {
     fail(`[score] ${e.message}`);
   } finally {
