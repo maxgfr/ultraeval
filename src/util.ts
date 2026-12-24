@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { Effort, FindingsDoc, Impact, Provenance } from "./types.js";
 
 // ---- fs helpers ----------------------------------------------------------
@@ -333,7 +333,8 @@ export function parseEvidenceRef(ref: string): ParsedEvidenceRef {
     kind,
     gradeable: kind !== "url",
     isTargetRef: kind === "path" || kind === "analysis",
-    path: rawPath.replace(/^analysis:/, ""),
+    // One spelling per file: "./src/a.ts" and "src/a.ts" are the same target.
+    path: posix.normalize(rawPath.replace(/^analysis:/, "")),
     pathWithLine: ref.replace(/^analysis:/, ""),
     rawPath,
   };

@@ -10,7 +10,7 @@ import { join as join33 } from "path";
 
 // src/util.ts
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "path";
 function exists(p) {
   return existsSync(p);
 }
@@ -208,7 +208,8 @@ function parseEvidenceRef(ref2) {
     kind,
     gradeable: kind !== "url",
     isTargetRef: kind === "path" || kind === "analysis",
-    path: rawPath.replace(/^analysis:/, ""),
+    // One spelling per file: "./src/a.ts" and "src/a.ts" are the same target.
+    path: posix.normalize(rawPath.replace(/^analysis:/, "")),
     pathWithLine: ref2.replace(/^analysis:/, ""),
     rawPath
   };
@@ -290,7 +291,7 @@ import { readFileSync as readFileSync4, existsSync as existsSync3, statSync as s
 import { homedir } from "os";
 import { dirname as dirname22, join as join3 } from "path";
 import { fileURLToPath } from "url";
-import { basename as basename2, isAbsolute as isAbsolute2, posix, relative as relative22, resolve as resolve3, sep as sep3 } from "path";
+import { basename as basename2, isAbsolute as isAbsolute2, posix as posix2, relative as relative22, resolve as resolve3, sep as sep3 } from "path";
 import { existsSync as existsSync4, statSync as statSync3 } from "fs";
 import * as os from "os";
 import { basename as basename22, dirname as dirname3, join as join5 } from "path";
@@ -300,7 +301,7 @@ import { readFileSync as readFileSync5, statSync as statSync4 } from "fs";
 import { join as join6, resolve as resolve4 } from "path";
 import { readFileSync as readFileSync6, statSync as statSync5 } from "fs";
 import { join as join7 } from "path";
-import { posix as posix2 } from "path";
+import { posix as posix22 } from "path";
 import { join as join10 } from "path";
 import { posix as posix3 } from "path";
 import { join as join11 } from "path";
@@ -12538,7 +12539,7 @@ function normalizeScope(root, scope) {
     if (rel2 === ".." || rel2.startsWith("../") || isAbsolute2(rel2)) return s;
     s = rel2;
   }
-  s = posix.normalize(s).replace(/\/+$/, "");
+  s = posix2.normalize(s).replace(/\/+$/, "");
   return s === "." ? "" : s;
 }
 function normalizeGlob(root, glob) {
@@ -13577,7 +13578,7 @@ function distToSrcCandidates(target) {
   return out2;
 }
 function norm(p) {
-  return posix2.normalize(p).replace(/\/$/, "");
+  return posix22.normalize(p).replace(/\/$/, "");
 }
 function firstThat(fileSet, candidates) {
   for (const c2 of candidates) {
@@ -13643,8 +13644,8 @@ function tolerantJsonParse(text2) {
   }
 }
 function resolveExtends(fileSet, fromDir, ext, packages) {
-  const base = norm(posix2.join(fromDir, ext));
-  const cands = ext.endsWith(".json") ? [base] : [base + ".json", posix2.join(base, "tsconfig.json")];
+  const base = norm(posix22.join(fromDir, ext));
+  const cands = ext.endsWith(".json") ? [base] : [base + ".json", posix22.join(base, "tsconfig.json")];
   for (const c2 of cands) if (fileSet.has(c2)) return c2;
   if (ext.startsWith(".") || ext.startsWith("/")) return void 0;
   for (const pkg of packages) {
@@ -13653,10 +13654,10 @@ function resolveExtends(fileSet, fromDir, ext, packages) {
       pkgCands = [...pkg.tsconfig ? [pkg.tsconfig] : [], "tsconfig.json"];
     } else if (ext.startsWith(pkg.name + "/")) {
       const sub = ext.slice(pkg.name.length + 1);
-      pkgCands = sub.endsWith(".json") ? [sub] : [sub + ".json", posix2.join(sub, "tsconfig.json")];
+      pkgCands = sub.endsWith(".json") ? [sub] : [sub + ".json", posix22.join(sub, "tsconfig.json")];
     } else continue;
     for (const c2 of pkgCands) {
-      const p = norm(posix2.join(pkg.dir, c2));
+      const p = norm(posix22.join(pkg.dir, c2));
       if (!p.startsWith("..") && fileSet.has(p)) return p;
     }
     return void 0;
@@ -13678,7 +13679,7 @@ function readTsConfigOnce(root, fileSet, rel2, warnings, seen, packages) {
     warnings.push(`unparseable ${rel2} \u2014 its path aliases were ignored`);
     return void 0;
   }
-  const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+  const dir = rel2.includes("/") ? posix22.dirname(rel2) : "";
   const eff = { baseUrlDir: "", pathsDir: "" };
   const exts = cfg.extends === void 0 ? [] : Array.isArray(cfg.extends) ? cfg.extends : [cfg.extends];
   for (const ext of exts) {
@@ -13780,7 +13781,7 @@ function parseGoReplaces(text2, modDir) {
     if (!m) return;
     const target = m[2];
     if (!/^\.\.?\//.test(target)) return;
-    const toDir = norm(posix2.join(modDir, target));
+    const toDir = norm(posix22.join(modDir, target));
     if (toDir.startsWith("..")) return;
     out2.push({ from: m[1], toDir });
   };
@@ -13851,25 +13852,25 @@ function buildRustCrates(root, fileSet) {
   const manifests = [];
   const rels = [...fileSet].filter((rel2) => rel2 === "Cargo.toml" || rel2.endsWith("/Cargo.toml"));
   for (const rel2 of rels.sort(byStr)) {
-    manifests.push(parseCargoManifest(readText2(join10(root, rel2)), rel2.includes("/") ? posix2.dirname(rel2) : ""));
+    manifests.push(parseCargoManifest(readText2(join10(root, rel2)), rel2.includes("/") ? posix22.dirname(rel2) : ""));
   }
   const packages = manifests.filter((m) => m.packageName !== void 0);
   const byDir = new Map(packages.map((m) => [m.dir, m]));
   const within3 = (dir, anc) => !anc || dir === anc || dir.startsWith(anc + "/");
   const crates = [];
   for (const m of packages) {
-    const defaultSrc = norm(posix2.join(m.dir, "src")).replace(/^\.$/, "");
-    const libPath = m.libPath ? norm(posix2.join(m.dir, m.libPath)) : void 0;
+    const defaultSrc = norm(posix22.join(m.dir, "src")).replace(/^\.$/, "");
+    const libPath = m.libPath ? norm(posix22.join(m.dir, m.libPath)) : void 0;
     const lib = libPath && !libPath.startsWith("..") && fileSet.has(libPath) ? libPath : void 0;
-    const srcDir = lib ? lib.includes("/") ? posix2.dirname(lib) : "" : defaultSrc;
-    const rootFile = lib ?? firstThat(fileSet, [posix2.join(defaultSrc, "lib.rs"), posix2.join(defaultSrc, "main.rs")]);
+    const srcDir = lib ? lib.includes("/") ? posix22.dirname(lib) : "" : defaultSrc;
+    const rootFile = lib ?? firstThat(fileSet, [posix22.join(defaultSrc, "lib.rs"), posix22.join(defaultSrc, "main.rs")]);
     const ws = manifests.filter((w) => w.workspaceDeps && within3(m.dir, w.dir)).sort((a, b) => b.dir.length - a.dir.length)[0];
     const renames = /* @__PURE__ */ new Map();
     for (const [alias, dep] of [...m.deps].sort((a, b) => byStr(a[0], b[0]))) {
       const src = dep.workspace ? ws?.workspaceDeps?.get(alias) : dep;
       if (!src?.package) continue;
       const base = dep.workspace ? ws.dir : m.dir;
-      const target = src.path ? byDir.get(norm(posix2.join(base, src.path)).replace(/^\.$/, "")) : packages.find((p) => p.packageName === src.package);
+      const target = src.path ? byDir.get(norm(posix22.join(base, src.path)).replace(/^\.$/, "")) : packages.find((p) => p.packageName === src.package);
       if (target) renames.set(alias.replace(/-/g, "_"), target.dir);
     }
     crates.push({
@@ -13890,7 +13891,7 @@ function buildResolveContext(scan2) {
   const filesByDir = /* @__PURE__ */ new Map();
   const dirSet = /* @__PURE__ */ new Set();
   for (const f of scan2.files) {
-    const dir = f.rel.includes("/") ? posix2.dirname(f.rel) : "";
+    const dir = f.rel.includes("/") ? posix22.dirname(f.rel) : "";
     let list = filesByDir.get(dir);
     if (!list) filesByDir.set(dir, list = []);
     list.push(f.rel);
@@ -13898,7 +13899,7 @@ function buildResolveContext(scan2) {
     while (d) {
       if (dirSet.has(d)) break;
       dirSet.add(d);
-      d = d.includes("/") ? posix2.dirname(d) : "";
+      d = d.includes("/") ? posix22.dirname(d) : "";
     }
   }
   const warnings = [];
@@ -13912,7 +13913,7 @@ function buildResolveContext(scan2) {
       pkgWarnings.push(`unparseable ${rel2} \u2014 skipped for workspace resolution`);
       continue;
     }
-    const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+    const dir = rel2.includes("/") ? posix22.dirname(rel2) : "";
     packageScopes.push({ dir, importEntries: parseImportEntries(pkg.imports) });
     if (typeof pkg.name !== "string") continue;
     const mainCandidates = [pkg.source, pkg.main, pkg.module, pkg.types].filter(
@@ -13933,11 +13934,11 @@ function buildResolveContext(scan2) {
     const base = rel2.slice(rel2.lastIndexOf("/") + 1);
     const isRootBase = rel2 === "tsconfig.base.json";
     if (base !== "tsconfig.json" && base !== "jsconfig.json" && !isRootBase) continue;
-    const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+    const dir = rel2.includes("/") ? posix22.dirname(rel2) : "";
     const eff = readTsConfig(scan2.root, fileSet, rel2, warnings, /* @__PURE__ */ new Set(), workspacePackages);
     if (!eff || !eff.paths && eff.baseUrl === void 0) continue;
-    const baseUrl = eff.baseUrl === void 0 ? eff.pathsDir : eff.baseUrl.startsWith(CONFIG_DIR) ? norm(posix2.join(dir, eff.baseUrl.slice(CONFIG_DIR.length))).replace(/^\.$/, "") : norm(posix2.join(eff.baseUrlDir, eff.baseUrl)).replace(/^\.$/, "");
-    const fromBase = posix2.relative(baseUrl, dir) || ".";
+    const baseUrl = eff.baseUrl === void 0 ? eff.pathsDir : eff.baseUrl.startsWith(CONFIG_DIR) ? norm(posix22.join(dir, eff.baseUrl.slice(CONFIG_DIR.length))).replace(/^\.$/, "") : norm(posix22.join(eff.baseUrlDir, eff.baseUrl)).replace(/^\.$/, "");
+    const fromBase = posix22.relative(baseUrl, dir) || ".";
     const tsPaths = [];
     for (const [alias, targets] of Object.entries(eff.paths ?? {})) {
       if (!Array.isArray(targets)) continue;
@@ -13945,7 +13946,7 @@ function buildResolveContext(scan2) {
       tsPaths.push({
         prefix: star ? alias.slice(0, -1) : alias,
         star,
-        targets: targets.filter((t) => typeof t === "string").map((t) => t.startsWith(CONFIG_DIR) ? posix2.join(fromBase, t.slice(CONFIG_DIR.length)) : t)
+        targets: targets.filter((t) => typeof t === "string").map((t) => t.startsWith(CONFIG_DIR) ? posix22.join(fromBase, t.slice(CONFIG_DIR.length)) : t)
       });
     }
     tsPaths.sort(
@@ -13963,7 +13964,7 @@ function buildResolveContext(scan2) {
     const text2 = readText2(join10(scan2.root, rel2));
     const m = /^\s*module\s+(\S+)/m.exec(text2);
     if (!m) continue;
-    const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+    const dir = rel2.includes("/") ? posix22.dirname(rel2) : "";
     goModules.push({ module: m[1], dir, replaces: parseGoReplaces(text2, dir) });
   }
   goModules.sort((a, b) => b.dir.length - a.dir.length || (a.dir < b.dir ? -1 : 1));
@@ -13971,7 +13972,7 @@ function buildResolveContext(scan2) {
   const javaRoots = /* @__PURE__ */ new Set();
   for (const f of scan2.files) {
     if (f.ext !== ".java" || !f.pkg) continue;
-    const dir = f.rel.includes("/") ? posix2.dirname(f.rel) : "";
+    const dir = f.rel.includes("/") ? posix22.dirname(f.rel) : "";
     const pkgPath = f.pkg.replace(/\./g, "/");
     if (dir === pkgPath) javaRoots.add("");
     else if (dir.endsWith("/" + pkgPath)) javaRoots.add(dir.slice(0, -pkgPath.length - 1));
@@ -13980,7 +13981,7 @@ function buildResolveContext(scan2) {
   const pyRootSet = /* @__PURE__ */ new Set([""]);
   for (const rel2 of fileSet) {
     const base = rel2.slice(rel2.lastIndexOf("/") + 1);
-    const dir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+    const dir = rel2.includes("/") ? posix22.dirname(rel2) : "";
     if (base === "__init__.py" || base === "__init__.pyi") pyPkgDirs.add(dir);
     else if (base === "pyproject.toml" || base === "setup.py" || base === "setup.cfg") {
       pyRootSet.add(dir);
@@ -13990,9 +13991,9 @@ function buildResolveContext(scan2) {
   }
   for (const pkgDir of pyPkgDirs) {
     if (!pkgDir) continue;
-    const parent = pkgDir.includes("/") ? posix2.dirname(pkgDir) : "";
+    const parent = pkgDir.includes("/") ? posix22.dirname(pkgDir) : "";
     let inPackage = false;
-    for (let d = parent; d && !inPackage; d = d.includes("/") ? posix2.dirname(d) : "") inPackage = pyPkgDirs.has(d);
+    for (let d = parent; d && !inPackage; d = d.includes("/") ? posix22.dirname(d) : "") inPackage = pyPkgDirs.has(d);
     if (!inPackage) pyRootSet.add(parent);
   }
   const cIncludeRoots = /* @__PURE__ */ new Set([""]);
@@ -14010,13 +14011,13 @@ function buildResolveContext(scan2) {
       warnings.push(`unparseable ${rel2} \u2014 skipped for PHP PSR-4 resolution`);
       continue;
     }
-    const baseDir = rel2.includes("/") ? posix2.dirname(rel2) : "";
+    const baseDir = rel2.includes("/") ? posix22.dirname(rel2) : "";
     for (const block of [composer.autoload?.["psr-4"], composer["autoload-dev"]?.["psr-4"]]) {
       if (!block) continue;
       for (const [prefix, dirs] of Object.entries(block)) {
         for (const d of Array.isArray(dirs) ? dirs : [dirs]) {
           if (typeof d !== "string") continue;
-          phpPsr4.push({ prefix: prefix.replace(/\\+$/, ""), dir: norm(posix2.join(baseDir, d)).replace(/^\.$/, "") });
+          phpPsr4.push({ prefix: prefix.replace(/\\+$/, ""), dir: norm(posix22.join(baseDir, d)).replace(/^\.$/, "") });
         }
       }
     }
@@ -14035,7 +14036,7 @@ function buildResolveContext(scan2) {
   const pubspecs = [...fileSet].filter((rel2) => rel2 === "pubspec.yaml" || rel2.endsWith("/pubspec.yaml"));
   for (const rel2 of pubspecs.sort(byStr)) {
     const m = /^name:[ \t]*["']?(\w+)["']?[ \t]*(?:#.*)?$/m.exec(readText2(join10(scan2.root, rel2)));
-    if (m && !dartPackages.has(m[1])) dartPackages.set(m[1], rel2.includes("/") ? posix2.dirname(rel2) : "");
+    if (m && !dartPackages.has(m[1])) dartPackages.set(m[1], rel2.includes("/") ? posix22.dirname(rel2) : "");
   }
   const luaRoots = /* @__PURE__ */ new Set([""]);
   for (const d of dirSet) {
@@ -14067,7 +14068,7 @@ function buildResolveContext(scan2) {
     root: scan2.root,
     linkTargets: scan2.linkTargets,
     outputs: scan2.outputs,
-    svelteKitRoots: [...fileSet].filter((rel2) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel2)).map((rel2) => rel2.includes("/") ? posix2.dirname(rel2) : "").sort((a, b) => b.length - a.length || byStr(a, b)),
+    svelteKitRoots: [...fileSet].filter((rel2) => /(?:^|\/)svelte\.config\.(?:js|ts|mjs|cjs)$/.test(rel2)).map((rel2) => rel2.includes("/") ? posix22.dirname(rel2) : "").sort((a, b) => b.length - a.length || byStr(a, b)),
     elixirModules,
     pyRoots: [...pyRootSet].sort(byLen),
     workspacePackages,
@@ -14091,8 +14092,8 @@ function resolveDocLink(fromRel, spec, ctx) {
   if (!target) return { kind: "external" };
   if (target.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(target)) return { kind: "external" };
   const at = (path) => {
-    const base = path.startsWith("/") || !fromRel.includes("/") ? "" : posix2.dirname(fromRel);
-    const q = norm(posix2.join(base, path.replace(/^\/+/, "")));
+    const base = path.startsWith("/") || !fromRel.includes("/") ? "" : posix22.dirname(fromRel);
+    const q = norm(posix22.join(base, path.replace(/^\/+/, "")));
     return q === "." ? "" : q;
   };
   const p = at(target);
@@ -14101,10 +14102,10 @@ function resolveDocLink(fromRel, spec, ctx) {
     q,
     q + ".md",
     q + ".mdx",
-    posix2.join(q, "README.md"),
-    posix2.join(q, "readme.md"),
-    posix2.join(q, "index.md"),
-    posix2.join(q, "index.mdx")
+    posix22.join(q, "README.md"),
+    posix22.join(q, "readme.md"),
+    posix22.join(q, "index.md"),
+    posix22.join(q, "index.mdx")
   ];
   let decoded2 = p;
   try {
@@ -14119,7 +14120,7 @@ function resolveDocLink(fromRel, spec, ctx) {
   return { kind: "dangling", reason: "missing-target" };
 }
 function resolveJs(fromRel, rawSpec, ctx) {
-  const probe = (p) => firstExisting(ctx, [...JS_EXT_PROBES.map((e) => p + e), ...JS_INDEX.map((i2) => posix2.join(p, i2))]);
+  const probe = (p) => firstExisting(ctx, [...JS_EXT_PROBES.map((e) => p + e), ...JS_INDEX.map((i2) => posix22.join(p, i2))]);
   const tryResolve = (p) => {
     const hit = probe(p);
     if (hit) return hit;
@@ -14128,7 +14129,7 @@ function resolveJs(fromRel, rawSpec, ctx) {
   };
   const probeEntry = (pkgDir, entry2) => {
     for (const cand of [entry2, ...distToSrcCandidates(entry2)]) {
-      const hit = tryResolve(norm(posix2.join(pkgDir, cand)));
+      const hit = tryResolve(norm(posix22.join(pkgDir, cand)));
       if (hit) return hit;
     }
     return void 0;
@@ -14138,8 +14139,8 @@ function resolveJs(fromRel, rawSpec, ctx) {
   if (!spec) return { kind: "external" };
   const kit = ctx.svelteKitRoots?.find((d) => !d || fromRel.startsWith(d + "/"));
   if (spec.startsWith(".")) {
-    const base = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
-    const p = norm(posix2.join(base, spec));
+    const base = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
+    const p = norm(posix22.join(base, spec));
     if (p.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
     const hit = tryResolve(p);
     if (hit) return { kind: "resolved", target: hit };
@@ -14159,10 +14160,10 @@ function resolveJs(fromRel, rawSpec, ctx) {
       let targetTreeExists = false;
       for (const t of tp.targets) {
         const resolved = tp.star ? t.replace(/\*/, () => suffix) : t;
-        const p = norm(posix2.join(cfg.baseUrl, resolved));
+        const p = norm(posix22.join(cfg.baseUrl, resolved));
         const hit = tryResolve(p);
         if (hit) return { kind: "resolved", target: hit };
-        const tdir = p.includes("/") ? posix2.dirname(p) : "";
+        const tdir = p.includes("/") ? posix22.dirname(p) : "";
         if (ctx.dirSet.has(tdir) || ctx.fileSet.has(p)) targetTreeExists = true;
       }
       aliasFallback = targetTreeExists ? { kind: "dangling", reason: "alias-unresolved" } : { kind: "external" };
@@ -14171,14 +14172,14 @@ function resolveJs(fromRel, rawSpec, ctx) {
     if (matched) break;
   }
   if (bareBase !== void 0 && !spec.startsWith("/")) {
-    const hit = tryResolve(norm(posix2.join(bareBase, spec)));
+    const hit = tryResolve(norm(posix22.join(bareBase, spec)));
     if (hit) return { kind: "resolved", target: hit };
   }
   if (kit !== void 0 && !aliasFallback && (spec === "$lib" || spec.startsWith("$lib/"))) {
-    const p = norm(posix2.join(kit, "src/lib", spec.slice("$lib".length)));
+    const p = norm(posix22.join(kit, "src/lib", spec.slice("$lib".length)));
     const hit = tryResolve(p);
     if (hit) return { kind: "resolved", target: hit };
-    if (ctx.dirSet.has(norm(posix2.join(kit, "src/lib")))) return { kind: "dangling", reason: "alias-unresolved" };
+    if (ctx.dirSet.has(norm(posix22.join(kit, "src/lib")))) return { kind: "dangling", reason: "alias-unresolved" };
   }
   if (spec.startsWith("#")) {
     const scope = ctx.packageScopes.find((s) => !s.dir || fromRel.startsWith(s.dir + "/"));
@@ -14202,7 +14203,7 @@ function resolveJs(fromRel, rawSpec, ctx) {
         if (hit) return { kind: "resolved", target: hit };
       }
     }
-    const bases = sub ? [posix2.join(pkg.dir, "src", sub), posix2.join(pkg.dir, sub)] : [posix2.join(pkg.dir, "src", "index"), posix2.join(pkg.dir, "index"), posix2.join(pkg.dir, "src")];
+    const bases = sub ? [posix22.join(pkg.dir, "src", sub), posix22.join(pkg.dir, sub)] : [posix22.join(pkg.dir, "src", "index"), posix22.join(pkg.dir, "index"), posix22.join(pkg.dir, "src")];
     for (const b of bases) {
       const hit = tryResolve(norm(b));
       if (hit) return { kind: "resolved", target: hit };
@@ -14214,13 +14215,13 @@ function resolveJs(fromRel, rawSpec, ctx) {
 function resolvePython(fromRel, spec, ctx) {
   const probeModule = (dir, dotted) => {
     const sub = dotted ? dotted.replace(/\./g, "/") : "";
-    const base = norm(posix2.join(dir, sub));
-    return firstExisting(ctx, [base + ".py", base + ".pyi", posix2.join(base, "__init__.py")]);
+    const base = norm(posix22.join(dir, sub));
+    return firstExisting(ctx, [base + ".py", base + ".pyi", posix22.join(base, "__init__.py")]);
   };
   if (spec.startsWith(".")) {
     const dots = /^\.+/.exec(spec)[0].length;
     const rest = spec.slice(dots);
-    const base = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
+    const base = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
     const segs = base ? base.split("/") : [];
     if (dots - 1 > segs.length) return { kind: "dangling", reason: "escapes-repo-root" };
     const dir = segs.slice(0, segs.length - (dots - 1)).join("/");
@@ -14228,7 +14229,7 @@ function resolvePython(fromRel, spec, ctx) {
       const hit = probeModule(dir, rest);
       return hit ? { kind: "resolved", target: hit } : { kind: "dangling", reason: "missing-module" };
     }
-    const init2 = firstExisting(ctx, [posix2.join(dir, "__init__.py")]);
+    const init2 = firstExisting(ctx, [posix22.join(dir, "__init__.py")]);
     return init2 ? { kind: "resolved", target: init2 } : { kind: "external" };
   }
   const enclosing = [];
@@ -14255,7 +14256,7 @@ function resolveGo(fromRel, spec, ctx) {
     for (const r of home.replaces) {
       if (spec !== r.from && !spec.startsWith(r.from + "/")) continue;
       const sub = spec.slice(r.from.length).replace(/^\//, "");
-      return probePkg(posix2.join(r.toDir, sub));
+      return probePkg(posix22.join(r.toDir, sub));
     }
   }
   let owner;
@@ -14264,7 +14265,7 @@ function resolveGo(fromRel, spec, ctx) {
     if (!owner || g.module.length > owner.module.length || g.module.length === owner.module.length && g === home) owner = g;
   }
   if (!owner) return { kind: "external" };
-  const pkgDir = norm(posix2.join(owner.dir, spec.slice(owner.module.length).replace(/^\//, ""))).replace(/^\.$/, "");
+  const pkgDir = norm(posix22.join(owner.dir, spec.slice(owner.module.length).replace(/^\//, ""))).replace(/^\.$/, "");
   const inside = (dir, parent) => !parent || dir === parent || dir.startsWith(parent + "/");
   if (ctx.goModules.some((g) => g !== owner && g.dir !== owner.dir && inside(g.dir, owner.dir) && inside(pkgDir, g.dir))) {
     return { kind: "dangling", reason: "missing-package" };
@@ -14273,26 +14274,26 @@ function resolveGo(fromRel, spec, ctx) {
 }
 function resolveRust(fromRel, spec, ctx) {
   if (!ctx.rustCrates.length) return { kind: "external" };
-  const probeMod = (dir, name2) => firstExisting(ctx, [posix2.join(dir, name2 + ".rs"), posix2.join(dir, name2, "mod.rs")]);
+  const probeMod = (dir, name2) => firstExisting(ctx, [posix22.join(dir, name2 + ".rs"), posix22.join(dir, name2, "mod.rs")]);
   const walkPath = (baseDir2, segs2) => {
     for (let n = segs2.length; n >= 1; n--) {
-      const dir = norm(posix2.join(baseDir2, ...segs2.slice(0, n - 1)));
+      const dir = norm(posix22.join(baseDir2, ...segs2.slice(0, n - 1)));
       const hit2 = probeMod(dir, segs2[n - 1]);
       if (hit2) return hit2;
     }
     return void 0;
   };
-  const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
+  const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
   const stem2 = fromRel.slice(fromRel.lastIndexOf("/") + 1).replace(/\.rs$/, "");
   const isRootish = stem2 === "mod" || stem2 === "lib" || stem2 === "main";
-  const childDir = isRootish ? fromDir : posix2.join(fromDir, stem2);
+  const childDir = isRootish ? fromDir : posix22.join(fromDir, stem2);
   if (spec.startsWith("mod ")) {
     const name2 = spec.slice(4);
     const hit2 = probeMod(childDir, name2) ?? (isRootish ? void 0 : probeMod(fromDir, name2));
     return hit2 ? { kind: "resolved", target: hit2 } : { kind: "dangling", reason: "missing-module" };
   }
   if (spec.startsWith("mod-path ")) {
-    const p = norm(posix2.join(fromDir, spec.slice("mod-path ".length)));
+    const p = norm(posix22.join(fromDir, spec.slice("mod-path ".length)));
     if (p.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
     return ctx.fileSet.has(p) ? { kind: "resolved", target: p } : { kind: "dangling", reason: "missing-module" };
   }
@@ -14309,10 +14310,10 @@ function resolveRust(fromRel, spec, ctx) {
     baseDir = childDir;
     rest = segs.slice(1);
   } else if (head === "super") {
-    let dir = isRootish ? fromDir.includes("/") ? posix2.dirname(fromDir) : "" : fromDir;
+    let dir = isRootish ? fromDir.includes("/") ? posix22.dirname(fromDir) : "" : fromDir;
     let i2 = 1;
     while (i2 < segs.length && segs[i2] === "super") {
-      dir = dir.includes("/") ? posix2.dirname(dir) : "";
+      dir = dir.includes("/") ? posix22.dirname(dir) : "";
       i2++;
     }
     baseDir = dir;
@@ -14333,14 +14334,14 @@ function resolveRust(fromRel, spec, ctx) {
   const hit = walkPath(baseDir, rest);
   if (hit) return { kind: "resolved", target: hit };
   if (home && baseDir === home.srcDir && home.rootFile) return { kind: "resolved", target: home.rootFile };
-  const ownerDir = baseDir.includes("/") ? posix2.dirname(baseDir) : "";
+  const ownerDir = baseDir.includes("/") ? posix22.dirname(baseDir) : "";
   const ownerName = baseDir.slice(baseDir.lastIndexOf("/") + 1);
   const owner = ownerName ? probeMod(ownerDir, ownerName) : void 0;
   if (owner && owner !== fromRel) return { kind: "resolved", target: owner };
   return { kind: "external" };
 }
 function* javaPackagesOf(dir, rootRank) {
-  for (let d = dir; ; d = d.includes("/") ? posix2.dirname(d) : "") {
+  for (let d = dir; ; d = d.includes("/") ? posix22.dirname(d) : "") {
     const rank = rootRank.get(d);
     if (rank !== void 0) {
       const below = d ? dir.slice(d.length + 1) : dir;
@@ -14418,15 +14419,15 @@ function resolveJvm(fromRel, spec, ctx) {
   return hit ? { kind: "resolved", target: hit } : { kind: "external" };
 }
 function resolveC(fromRel, spec, ctx) {
-  const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
-  let hit = firstExisting(ctx, [posix2.join(fromDir, spec)]);
+  const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
+  let hit = firstExisting(ctx, [posix22.join(fromDir, spec)]);
   if (!hit) {
     const memo = ctx.cRootMemo ??= /* @__PURE__ */ new Map();
     let viaRoot = memo.get(spec);
     if (viaRoot === void 0) {
       viaRoot = null;
       for (const root of ctx.cIncludeRoots) {
-        const found = firstExisting(ctx, [posix2.join(root, spec)]);
+        const found = firstExisting(ctx, [posix22.join(root, spec)]);
         if (found) {
           viaRoot = found;
           break;
@@ -14442,9 +14443,9 @@ function resolveC(fromRel, spec, ctx) {
 }
 function resolveRuby(fromRel, spec, ctx) {
   if (spec.startsWith(".")) {
-    const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
-    const base = norm(posix2.join(fromDir, spec));
-    const hit = firstExisting(ctx, [base + ".rb", posix2.join(base, "index.rb")]);
+    const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
+    const base = norm(posix22.join(fromDir, spec));
+    const hit = firstExisting(ctx, [base + ".rb", posix22.join(base, "index.rb")]);
     return hit ? { kind: "resolved", target: hit } : { kind: "dangling", reason: "missing-module" };
   }
   const memo = ctx.rubyRootMemo ??= /* @__PURE__ */ new Map();
@@ -14452,7 +14453,7 @@ function resolveRuby(fromRel, spec, ctx) {
   if (target === void 0) {
     target = null;
     for (const root of ctx.rubyLibRoots) {
-      const hit = firstExisting(ctx, [posix2.join(root, spec + ".rb")]);
+      const hit = firstExisting(ctx, [posix22.join(root, spec + ".rb")]);
       if (hit) {
         target = hit;
         break;
@@ -14464,8 +14465,8 @@ function resolveRuby(fromRel, spec, ctx) {
 }
 function resolvePhp(fromRel, spec, ctx) {
   if (spec.startsWith(".")) {
-    const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
-    const base = norm(posix2.join(fromDir, spec));
+    const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
+    const base = norm(posix22.join(fromDir, spec));
     const hit = firstExisting(ctx, [base, base + ".php"]);
     return hit ? { kind: "resolved", target: hit } : { kind: "dangling", reason: "missing-module" };
   }
@@ -14477,7 +14478,7 @@ function resolvePhp(fromRel, spec, ctx) {
     for (const { prefix, dir } of ctx.phpPsr4) {
       if (prefix && ns !== prefix && !ns.startsWith(prefix + "\\")) continue;
       const rest = prefix ? ns.slice(prefix.length).replace(/^\\+/, "") : ns;
-      const hit = firstExisting(ctx, [posix2.join(dir, rest.replace(/\\/g, "/")) + ".php"]);
+      const hit = firstExisting(ctx, [posix22.join(dir, rest.replace(/\\/g, "/")) + ".php"]);
       if (hit) {
         target = hit;
         break;
@@ -14527,10 +14528,10 @@ function resolveDart(fromRel, spec, ctx) {
   if (pkg) {
     const dir = ctx.dartPackages?.get(pkg[1]);
     if (dir === void 0) return { kind: "external" };
-    p = norm(posix2.join(dir, "lib", pkg[2]));
+    p = norm(posix22.join(dir, "lib", pkg[2]));
   } else {
     if (/^[a-z][\w+.-]*:/i.test(spec) || spec.startsWith("/")) return { kind: "external" };
-    p = norm(posix2.join(fromRel.includes("/") ? posix2.dirname(fromRel) : "", spec));
+    p = norm(posix22.join(fromRel.includes("/") ? posix22.dirname(fromRel) : "", spec));
   }
   if (p.startsWith("..")) return { kind: "dangling", reason: "escapes-repo-root" };
   if (ctx.fileSet.has(p)) return { kind: "resolved", target: p };
@@ -14538,20 +14539,20 @@ function resolveDart(fromRel, spec, ctx) {
 }
 function resolveLua(fromRel, spec, ctx) {
   const name2 = spec.replace(/\./g, "/");
-  const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
+  const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
   const roots = ctx.luaRoots ?? [""];
   const enclosing = roots.filter((r) => !r || fromDir === r || fromDir.startsWith(r + "/")).reverse();
   const inEnclosing = new Set(enclosing);
   const order = [...enclosing, fromDir, ...roots.filter((r) => !inEnclosing.has(r))];
   for (const root of order) {
-    const hit = firstExisting(ctx, [posix2.join(root, name2 + ".lua"), posix2.join(root, name2, "init.lua")]);
+    const hit = firstExisting(ctx, [posix22.join(root, name2 + ".lua"), posix22.join(root, name2, "init.lua")]);
     if (hit) return { kind: "resolved", target: hit };
   }
   return { kind: "external" };
 }
 function resolveShell(fromRel, spec, ctx) {
-  const fromDir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
-  const hit = firstExisting(ctx, [posix2.join(fromDir, spec), spec]);
+  const fromDir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
+  const hit = firstExisting(ctx, [posix22.join(fromDir, spec), spec]);
   return hit ? { kind: "resolved", target: hit } : { kind: "external" };
 }
 function hasImportResolver(ext) {
@@ -14563,7 +14564,7 @@ function resolveImport(fromRel, ext, spec, ctx) {
     if (dot !== -1 && ASSET_EXT.has(spec.slice(dot).toLowerCase().replace(/[?#].*$/, ""))) {
       return { kind: "external" };
     }
-    const dir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
+    const dir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
     const key2 = dir + "\0" + spec;
     const memo = ctx.jsMemo ??= /* @__PURE__ */ new Map();
     let r = memo.get(key2);
@@ -14571,7 +14572,7 @@ function resolveImport(fromRel, ext, spec, ctx) {
     return { ...r };
   }
   if (PY2.has(ext)) {
-    const dir = fromRel.includes("/") ? posix2.dirname(fromRel) : "";
+    const dir = fromRel.includes("/") ? posix22.dirname(fromRel) : "";
     const key2 = dir + "\0" + spec;
     const memo = ctx.pyMemo ??= /* @__PURE__ */ new Map();
     let r = memo.get(key2);

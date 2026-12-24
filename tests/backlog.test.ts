@@ -190,6 +190,13 @@ describe("backlog — TDD fix cards", () => {
     expect(bl.tasks.every((t) => t.dependsOn.length === 0)).toBe(true);
   });
 
+  it("chains two tasks on one file however its path is spelled", () => {
+    const at = (id: string, ref: string) => ({ id, severity: "P1", title: `defect ${id}`, statement: "s", evidence: [{ ref }], status: "confirmed" });
+    const bl = buildBacklog(scaffold([at("F1", "app.js:1"), at("F2", "./app.js:2")]));
+    expect(bl.tasks.map((t) => t.targets)).toEqual([["app.js"], ["app.js"]]);
+    expect(bl.tasks[1]?.dependsOn).toEqual(["FIX-001"]);
+  });
+
   it("dependsOn only ever points at earlier tasks (no cycle possible)", () => {
     const a = { ...mk("F1", "P0", "confirmed"), evidence: [{ ref: "app.js:2" }] };
     const b = { ...mk("F2", "P1", "confirmed"), evidence: [{ ref: "app.js:3" }, { ref: "lib.js:1" }] };
