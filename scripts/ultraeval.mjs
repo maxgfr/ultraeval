@@ -31986,9 +31986,15 @@ function isCalibrated(cal) {
 function computeScore(cfg, judges, doc, opts = {}) {
   validateJudges(cfg, judges);
   const dims = cfg.dimensions ?? [];
+  const lensOf = (j, i2) => typeof j.lens === "string" && j.lens.trim().toLowerCase() || i2;
+  const lineCount2 = /* @__PURE__ */ new Map();
+  judges.forEach((j, i2) => lineCount2.set(lensOf(j, i2), (lineCount2.get(lensOf(j, i2)) ?? 0) + 1));
   const dimensions = dims.map((d) => {
-    const scores = judges.flatMap((j) => (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => s.score)).filter((n) => typeof n === "number");
-    const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+    const rated = judges.flatMap(
+      (j, i2) => (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => ({ score: s.score, share: 1 / (lineCount2.get(lensOf(j, i2)) ?? 1) }))
+    );
+    const scores = rated.map((r) => r.score);
+    const avg = scores.length ? rated.reduce((a, r) => a + r.score * r.share, 0) / rated.reduce((a, r) => a + r.share, 0) : 0;
     const spread = scores.length > 1 ? Number((Math.max(...scores) - Math.min(...scores)).toFixed(2)) : 0;
     return { id: d.id, name: d.name, weight: d.weight, score: Number(avg.toFixed(2)), spread };
   });
@@ -32006,7 +32012,7 @@ function computeScore(cfg, judges, doc, opts = {}) {
   const authors = judges.map((j) => j.author).filter((a) => typeof a === "string" && a.length > 0);
   const judgesIndependent = judges.length > 1 && authors.length === judges.length ? new Set(authors).size > 1 : void 0;
   const expected = cfg.panel?.length;
-  const lenses = new Set(judges.map((j, i2) => typeof j.lens === "string" && j.lens.trim().toLowerCase() || i2)).size;
+  const lenses = lineCount2.size;
   const missingFrom = (planned) => planned !== void 0 && judges.length > 0 ? Math.max(0, planned - lenses) : 0;
   const missingJudges = missingFrom(expected);
   const panelVeto = missingFrom(expected !== void 0 && opts.panelCut !== void 0 ? Math.min(expected, opts.panelCut) : expected) > 0;

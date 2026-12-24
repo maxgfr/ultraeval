@@ -95,9 +95,17 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   // rubric check by calling computeScore with hand-built verdicts.
   validateJudges(cfg, judges);
   const dims = cfg.dimensions ?? [];
+  // Two lines with one lens are one judge that ran twice, not two: they weigh one
+  // judge together, whatever each of them says.
+  const lensOf = (j: JudgeLine, i: number) => (typeof j.lens === "string" && j.lens.trim().toLowerCase()) || i;
+  const lineCount = new Map<string | number, number>();
+  judges.forEach((j, i) => lineCount.set(lensOf(j, i), (lineCount.get(lensOf(j, i)) ?? 0) + 1));
   const dimensions = dims.map((d) => {
-    const scores = judges.flatMap((j) => (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => s.score)).filter((n) => typeof n === "number");
-    const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+    const rated = judges.flatMap((j, i) =>
+      (j.dimensionScores ?? []).filter((s) => s.id === d.id).map((s) => ({ score: s.score, share: 1 / (lineCount.get(lensOf(j, i)) ?? 1) })),
+    );
+    const scores = rated.map((r) => r.score);
+    const avg = scores.length ? rated.reduce((a, r) => a + r.score * r.share, 0) / rated.reduce((a, r) => a + r.share, 0) : 0;
     // inter-judge dispersion: a consensual 3.0 and a 1-vs-5 split must not read the same
     const spread = scores.length > 1 ? Number((Math.max(...scores) - Math.min(...scores)).toFixed(2)) : 0;
     return { id: d.id, name: d.name, weight: d.weight, score: Number(avg.toFixed(2)), spread };
@@ -130,10 +138,9 @@ export function computeScore(cfg: EvalConfig, judges: JudgeLine[], doc: Findings
   // like a smaller panel. Any single "no" caps the verdict, so an absent judge
   // may be the dissent: the panel cannot green-light until it is complete, or
   // until the cut is owned in runs/budget.md. The cut excuses the judges it
-  // names a number for, not the others. Two lines with one lens are one judge
-  // that ran twice, not two.
+  // names a number for, not the others.
   const expected = cfg.panel?.length;
-  const lenses = new Set(judges.map((j, i) => (typeof j.lens === "string" && j.lens.trim().toLowerCase()) || i)).size;
+  const lenses = lineCount.size;
   const missingFrom = (planned: number | undefined) => (planned !== undefined && judges.length > 0 ? Math.max(0, planned - lenses) : 0);
   const missingJudges = missingFrom(expected);
   const panelVeto = missingFrom(expected !== undefined && opts.panelCut !== undefined ? Math.min(expected, opts.panelCut) : expected) > 0;

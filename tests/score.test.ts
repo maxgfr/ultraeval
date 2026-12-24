@@ -476,6 +476,23 @@ describe("history — reading and formatting the score-trend ledger (FIX-022)", 
     return file;
   }
 
+  it("a judge recorded twice under one lens weighs one judge", () => {
+    const line = (lens: string, score: number) => ({
+      lens,
+      dimensionScores: FULL.map((d) => ({ ...d, score })),
+      meetsExpectations: true,
+      calibration: CALIBRATED,
+    });
+    const panel = [line("rigor", 5), line("usefulness", 3), line("safety", 3)];
+    const once = scoreRun(scaffold(panel));
+    const twice = scoreRun(scaffold([...panel, line("Rigor", 5)]));
+    expect(once.overall).toBe(73);
+    expect(twice.overall).toBe(73);
+    expect(twice.meetsExpectations).toBe(false);
+    // Two different answers of one judge: their mean, still one voice.
+    expect(scoreRun(scaffold([line("rigor", 5), line("rigor", 1), line("safety", 3)])).overall).toBe(60);
+  });
+
   it("appendHistory starts a new line when the ledger lost its last one", () => {
     const run = scaffold([{ dimensionScores: FULL, meetsExpectations: true, calibration: CALIBRATED }]);
     scoreRun(run);
