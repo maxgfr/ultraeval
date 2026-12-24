@@ -33404,10 +33404,13 @@ function verifyFix(runDir, taskId, opts = {}) {
   if (!testFirst) result.reason = testFirstReason;
   else if (exitCode !== 0) result.reason = `verify command exited ${exitCode ?? "null (timeout/kill)"}: ${task.verify.command}`;
   if (ok) {
-    task.status = "done";
-    task.verifiedAt = (/* @__PURE__ */ new Date()).toISOString();
-    result.verifiedAt = task.verifiedAt;
-    writeJson(join48(runDir, "BACKLOG.json"), backlog);
+    const { backlog: now } = loadBacklog(runDir);
+    const mine = now.tasks.find((t) => t.id === taskId && t.red.testFile === task.red.testFile);
+    if (!mine) return { ...result, ok: false, reason: `BACKLOG.json was written again while ${taskId} was being verified \u2014 run verify-fix once more` };
+    mine.status = "done";
+    mine.verifiedAt = (/* @__PURE__ */ new Date()).toISOString();
+    result.verifiedAt = mine.verifiedAt;
+    writeJson(join48(runDir, "BACKLOG.json"), now);
   }
   return result;
 }

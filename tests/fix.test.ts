@@ -127,6 +127,22 @@ describe("fix — dispatchable fix-agent contracts", () => {
 });
 
 describe("verify-fix — close the red-green loop", () => {
+  it("keeps what another verify-fix wrote while this one was running its command", () => {
+    const { run } = scaffold();
+    const p = join(run, "BACKLOG.json");
+    const bl = JSON.parse(readFileSync(p, "utf8"));
+    const other = join(run, "other.cjs");
+    writeFileSync(
+      other,
+      `const fs = require("node:fs"); const p = ${JSON.stringify(p)};
+       const bl = JSON.parse(fs.readFileSync(p, "utf8")); bl.tasks[1].status = "done"; fs.writeFileSync(p, JSON.stringify(bl));`,
+    );
+    bl.tasks[0].verify.command = `node ${JSON.stringify(other)}`;
+    writeFileSync(p, JSON.stringify(bl));
+    expect(verifyFix(run, "FIX-001").ok).toBe(true);
+    expect(JSON.parse(readFileSync(p, "utf8")).tasks.map((t: { status?: string }) => t.status)).toEqual(["done", "done"]);
+  });
+
   it("marks the task done + verifiedAt when the verify command passes and the RED test exists", () => {
     const { run } = scaffold();
     const r = verifyFix(run, "FIX-001");

@@ -206,10 +206,15 @@ export function verifyFix(runDir: string, taskId: string, opts: { timeoutMs?: nu
   if (!testFirst) result.reason = testFirstReason;
   else if (exitCode !== 0) result.reason = `verify command exited ${exitCode ?? "null (timeout/kill)"}: ${task.verify.command}`;
   if (ok) {
-    task.status = "done";
-    task.verifiedAt = new Date().toISOString();
-    result.verifiedAt = task.verifiedAt;
-    writeJson(join(runDir, "BACKLOG.json"), backlog);
+    // The command may have run for minutes: stamp the backlog as it is now, or the
+    // tasks another verify-fix closed meanwhile would be open again.
+    const { backlog: now } = loadBacklog(runDir);
+    const mine = now.tasks.find((t) => t.id === taskId && t.red.testFile === task.red.testFile);
+    if (!mine) return { ...result, ok: false, reason: `BACKLOG.json was written again while ${taskId} was being verified — run verify-fix once more` };
+    mine.status = "done";
+    mine.verifiedAt = new Date().toISOString();
+    result.verifiedAt = mine.verifiedAt;
+    writeJson(join(runDir, "BACKLOG.json"), now);
   }
   return result;
 }
