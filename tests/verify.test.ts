@@ -98,6 +98,16 @@ describe("verify — worklist + reduce", () => {
     expect(JSON.stringify(again)).toBe(JSON.stringify(todo)); // seeded, not Math.random
   });
 
+  it("keeps verdicts written under another key when the worklist is made again", () => {
+    const run = scaffold([f1]);
+    const rows = runVerify(run).pairs.map((p) => ({ ...p, verdict: "supported" }));
+    writeFileSync(join(run, "VERIFY.todo.json"), JSON.stringify({ verdicts: rows }));
+    expect(() => applyVerdicts(run, "VERIFY.todo.json")).toThrow(/no "pairs" array/);
+    const saved = runVerify(run).saved as string;
+    expect(JSON.parse(readFileSync(saved, "utf8")).verdicts).toEqual(rows);
+    expect(runVerify(run).saved).toBeUndefined(); // a blank worklist is still replaced
+  });
+
   it("forgets the traps of the worklist it replaces: a later finding takes their ids", () => {
     const run = scaffold([f1, f2]);
     runVerify(run, { honeypots: 1 }); // the trap is F3

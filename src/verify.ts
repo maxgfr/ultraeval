@@ -86,7 +86,9 @@ function setFilledAside(path: string): string | undefined {
   let filled = true; // unreadable = edited by hand: keep it
   try {
     const data = readJson<VerdictsFile | VerdictItem[]>(path);
-    filled = (Array.isArray(data) ? data : (data.pairs ?? [])).some((p) => p?.verdict);
+    const rows = Array.isArray(data) ? data : data?.pairs;
+    // Rows under another name are what `--apply` refuses: they are to be moved, not lost.
+    filled = !Array.isArray(rows) || rows.some((p) => p?.verdict || p?.note);
   } catch {}
   if (!filled) return undefined;
   let n = 1;

@@ -31425,7 +31425,8 @@ function setFilledAside(path) {
   let filled = true;
   try {
     const data = readJson(path);
-    filled = (Array.isArray(data) ? data : data.pairs ?? []).some((p) => p?.verdict);
+    const rows = Array.isArray(data) ? data : data?.pairs;
+    filled = !Array.isArray(rows) || rows.some((p) => p?.verdict || p?.note);
   } catch {
   }
   if (!filled) return void 0;
