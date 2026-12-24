@@ -31577,7 +31577,6 @@ function loadVerdicts(runDir, spec) {
   const merged = /* @__PURE__ */ new Map();
   const ignored = [];
   const overridden = [];
-  const blank2 = [];
   for (const f of files) {
     const p = exists(f) ? f : isAbsolute12(f) ? f : resolve14(runDir, f);
     if (!exists(p)) throw new Error(`verdicts file not found: ${p} \u2014 pass the filled VERIFY.todo.json or a {"pairs":[...]} file`);
@@ -31591,7 +31590,6 @@ function loadVerdicts(runDir, spec) {
     for (const v of items) {
       const at = { claimId: v.claimId, ...v.evidenceRef ? { evidenceRef: v.evidenceRef } : {} };
       if (!VALID_VERDICTS.includes(v.verdict)) {
-        blank2.push(v.claimId);
         if (v.verdict) ignored.push({ ...at, verdict: String(v.verdict) });
         continue;
       }
@@ -31601,11 +31599,11 @@ function loadVerdicts(runDir, spec) {
       merged.set(k, v);
     }
   }
-  return { verdicts: [...merged.values()], ignored, overridden, blank: blank2 };
+  return { verdicts: [...merged.values()], ignored, overridden };
 }
 function applyVerdicts(runDir, spec) {
   const doc = readFindings(runDir);
-  const { verdicts: all, ignored, overridden, blank: blank2 } = loadVerdicts(runDir, spec);
+  const { verdicts: all, ignored, overridden } = loadVerdicts(runDir, spec);
   const trapIds = loadHoneypotIds(runDir);
   const statements = new Map(doc.findings.map((f) => [f.id, f.statement]));
   const result = reduceVerdicts(
@@ -31628,7 +31626,7 @@ function applyVerdicts(runDir, spec) {
     const caught = new Set(graded.filter((v) => v.verdict === "refuted" || v.verdict === "unsupported").map((v) => v.claimId));
     for (const id of failed2) caught.delete(id);
     result.honeypots = { planted: trapIds.size, caught: caught.size, failed: failed2 };
-    const untouched = [...new Set(blank2)].filter((id) => trapIds.has(id) && !graded.some((v) => v.claimId === id));
+    const untouched = [...trapIds].filter((id) => !graded.some((v) => v.claimId === id));
     if (untouched.length) result.honeypots.ungraded = untouched;
     if (failed2.length || untouched.length) result.ok = false;
   }

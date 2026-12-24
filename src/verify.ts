@@ -264,7 +264,6 @@ interface LoadedVerdicts {
   verdicts: VerdictItem[];
   ignored: NonNullable<VerifyResult["ignored"]>;
   overridden: NonNullable<VerifyResult["overridden"]>;
-  blank: string[]; // claim ids of the rows left without a verdict
 }
 
 function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
@@ -272,7 +271,6 @@ function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
   const merged = new Map<string, VerdictItem>();
   const ignored: LoadedVerdicts["ignored"] = [];
   const overridden: LoadedVerdicts["overridden"] = [];
-  const blank: string[] = [];
   for (const f of files) {
     // Resolve as given (cwd) first, else relative to the run dir — so `--apply
     // verdicts.json` works whether the file sits in cwd or inside the run.
@@ -294,7 +292,6 @@ function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
       // An unfilled or misspelled row is not a verdict: it must not erase the one
       // another file carries for the same pair.
       if (!VALID_VERDICTS.includes(v.verdict)) {
-        blank.push(v.claimId);
         if (v.verdict) ignored.push({ ...at, verdict: String(v.verdict) });
         continue;
       }
@@ -304,12 +301,12 @@ function loadVerdicts(runDir: string, spec: string): LoadedVerdicts {
       merged.set(k, v);
     }
   }
-  return { verdicts: [...merged.values()], ignored, overridden, blank };
+  return { verdicts: [...merged.values()], ignored, overridden };
 }
 
 export function applyVerdicts(runDir: string, spec: string): VerifyResult {
   const doc = readFindings(runDir);
-  const { verdicts: all, ignored, overridden, blank } = loadVerdicts(runDir, spec);
+  const { verdicts: all, ignored, overridden } = loadVerdicts(runDir, spec);
   const trapIds = loadHoneypotIds(runDir);
   // Honeypot verdicts never reach the findings ledger — they grade the skeptic.
   const statements = new Map(doc.findings.map((f) => [f.id, f.statement]));
@@ -335,7 +332,8 @@ export function applyVerdicts(runDir: string, spec: string): VerifyResult {
     const caught = new Set(graded.filter((v) => v.verdict === "refuted" || v.verdict === "unsupported").map((v) => v.claimId));
     for (const id of failed) caught.delete(id); // any supported grade on a trap is a failure
     result.honeypots = { planted: trapIds.size, caught: caught.size, failed };
-    const untouched = [...new Set(blank)].filter((id) => trapIds.has(id) && !graded.some((v) => v.claimId === id));
+    // Left blank, or taken out of the file: a trap nobody answered proves nothing.
+    const untouched = [...trapIds].filter((id) => !graded.some((v) => v.claimId === id));
     if (untouched.length) result.honeypots.ungraded = untouched;
     if (failed.length || untouched.length) result.ok = false;
   }

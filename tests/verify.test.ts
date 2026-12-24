@@ -123,6 +123,20 @@ describe("verify — worklist + reduce", () => {
     expect(applyVerdicts(run, verdicts(run, [{ claimId: "F1", evidenceRef: "app.js:3", verdict: "supported" }])).ok).toBe(true);
   });
 
+  it("a trap taken out of the verdicts file is a trap nobody answered", () => {
+    const run = scaffold([f1, f2]);
+    const real = runVerify(run, { honeypots: 1 }).pairs.filter((p) => p.claimId !== "F3");
+    const r = applyVerdicts(
+      run,
+      verdicts(
+        run,
+        real.map((p) => ({ ...p, verdict: "supported" })),
+      ),
+    );
+    expect(r.honeypots?.ungraded).toEqual(["F3"]);
+    expect(r.ok).toBe(false);
+  });
+
   it("forgets the traps of the worklist it replaces: a later finding takes their ids", () => {
     const run = scaffold([f1, f2]);
     runVerify(run, { honeypots: 1 }); // the trap is F3
