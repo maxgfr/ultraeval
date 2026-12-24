@@ -88,6 +88,14 @@ describe("sarif — standard interchange export", () => {
     expect(appReads).toBe(1); // one read for the whole export, not one per citation
   });
 
+  it("writes the location as a URI reference", () => {
+    const { cfg, doc, runDir } = scaffold();
+    writeFileSync(join(cfg.targetAbs, "src", "50% #1 [id].js"), "l1\n");
+    const f = { ...(doc.findings[1] as FindingsDoc["findings"][number]), evidence: [{ ref: "src/50% #1 [id].js:1" }] };
+    const uri = buildSarif(cfg, { findings: [f] }, runDir).runs[0]?.results[0]?.locations?.[0]?.physicalLocation.artifactLocation.uri as string;
+    expect(decodeURIComponent(new URL(uri, "file:///repo/").pathname)).toBe("/repo/src/50% #1 [id].js");
+  });
+
   it("maps severity to SARIF level and evidence to physical locations", () => {
     const { cfg, doc, runDir } = scaffold();
     const results = buildSarif(cfg, doc, runDir).runs[0]?.results ?? [];

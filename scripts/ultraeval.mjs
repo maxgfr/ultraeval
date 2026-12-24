@@ -32626,7 +32626,10 @@ function buildSarif(cfg, doc, runDir) {
     const locations = (f.evidence ?? []).map((e) => resolveEvidence(e.ref, { targetAbs, runDir, lineCache })).filter((r) => r.resolved && r.kind === "file" && r.absPath).map((r) => ({
       physicalLocation: {
         artifactLocation: {
-          uri: relative14(targetAbs, r.absPath).split(sep12).join("/")
+          // A URI reference, not a path: "#" or "%" in a name would cut or change it.
+          uri: encodeURI(
+            relative14(targetAbs, r.absPath).split(sep12).join("/")
+          ).replace(/#/g, "%23").replace(/\?/g, "%3F")
         },
         ...r.lineStart ? { region: { startLine: r.lineStart, ...r.lineEnd && r.lineEnd !== r.lineStart ? { endLine: r.lineEnd } : {} } } : {}
       }

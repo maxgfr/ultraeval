@@ -46,9 +46,14 @@ export function buildSarif(cfg: EvalConfig, doc: FindingsDoc, runDir: string): S
       .map((r) => ({
         physicalLocation: {
           artifactLocation: {
-            uri: relative(targetAbs, r.absPath as string)
-              .split(sep)
-              .join("/"),
+            // A URI reference, not a path: "#" or "%" in a name would cut or change it.
+            uri: encodeURI(
+              relative(targetAbs, r.absPath as string)
+                .split(sep)
+                .join("/"),
+            )
+              .replace(/#/g, "%23")
+              .replace(/\?/g, "%3F"),
           },
           ...(r.lineStart ? { region: { startLine: r.lineStart, ...(r.lineEnd && r.lineEnd !== r.lineStart ? { endLine: r.lineEnd } : {}) } } : {}),
         },
