@@ -108,15 +108,24 @@ export function gateFailures(r: CompareResult): string[] {
   return fails;
 }
 
+const bySeverity = (a: Finding, b: Finding): number => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9);
+
 export function compareRuns(baseDir: string, newDir: string): CompareResult {
   const base = load(baseDir);
   const cur = load(newDir);
   const liveBase = base.findings.filter((f) => f.status !== "dismissed");
   const liveCur = cur.findings.filter((f) => f.status !== "dismissed");
-  const baseKeys = new Set(liveBase.map(key));
-  const curKeys = new Set(liveCur.map(key));
-  let resolved = liveBase.filter((f) => !curKeys.has(key(f)));
-  let introduced = liveCur.filter((f) => !baseKeys.has(key(f)));
+  // One finding answers one finding: of two that share a title, the second is new.
+  // Same evidence first, then whichever is left, most severe first.
+  const left = { base: [...liveBase].sort(bySeverity), cur: [...liveCur].sort(bySeverity) };
+  for (const same of [(f: Finding) => `${key(f)}\n${fingerprint(f) ?? ""}`, key])
+    left.base = left.base.filter((f) => {
+      const i = left.cur.findIndex((g) => same(g) === same(f));
+      if (i >= 0) left.cur.splice(i, 1);
+      return i < 0;
+    });
+  let resolved = liveBase.filter((f) => left.base.includes(f));
+  let introduced = liveCur.filter((f) => left.cur.includes(f));
   const retitled: { from: Finding; to: Finding }[] = [];
   const introducedLeft = [...introduced];
   const resolvedLeft: Finding[] = [];
@@ -132,7 +141,7 @@ export function compareRuns(baseDir: string, newDir: string): CompareResult {
   introduced = introducedLeft;
   // A finding both runs have is neither introduced nor resolved, so its severity is
   // looked at here. Findings sharing one title are compared at their worst.
-  const worst = (fs: Finding[]) => new Map([...fs].sort((a, b) => (SEV_ORDER[b.severity] ?? 9) - (SEV_ORDER[a.severity] ?? 9)).map((f) => [key(f), f]));
+  const worst = (fs: Finding[]) => new Map([...fs].sort((a, b) => bySeverity(b, a)).map((f) => [key(f), f]));
   const worstBase = worst(liveBase);
   const worsened = [...[...worst(liveCur)].flatMap(([k, to]) => (worstBase.has(k) ? [{ from: worstBase.get(k) as Finding, to }] : [])), ...retitled].filter(
     (p) => p.to.kind !== "opportunity" && (SEV_ORDER[p.to.severity] ?? 9) < (SEV_ORDER[p.from.severity] ?? 9),

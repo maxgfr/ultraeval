@@ -177,6 +177,16 @@ describe("compare — CI regression gate", () => {
     expect(gateFailures(r).join(" ")).toMatch(/P0/);
   });
 
+  it("gate fails when a second P0 shares the title of a known one", () => {
+    const p0 = (ref: string) => ({ ...f("Unchecked input", ref), severity: "P0" });
+    const r = compareRuns(runDir([p0("a.js:1")], 70), runDir([p0("b.js:9"), p0("a.js:1")], 70));
+    expect(r.introduced.map((x) => x.evidence[0]?.ref)).toEqual(["b.js:9"]);
+    expect(r.resolved).toEqual([]);
+    expect(gateFailures(r).join(" ")).toMatch(/introduced P0/);
+    // The other way round one of the two was fixed.
+    expect(compareRuns(runDir([p0("b.js:9"), p0("a.js:1")], 70), runDir([p0("a.js:4")], 70)).resolved).toHaveLength(1);
+  });
+
   it("gate passes on an improved run with no new P0", () => {
     const base = runDir([f("a")], 70);
     const cur = runDir([], 85);

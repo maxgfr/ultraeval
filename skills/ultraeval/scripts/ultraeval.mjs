@@ -32218,15 +32218,22 @@ function gateFailures(r) {
   if (r.verdictLost) fails.push("the verdict went from meets to below expectations");
   return fails;
 }
+var bySeverity = (a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9);
 function compareRuns(baseDir, newDir) {
   const base = load(baseDir);
   const cur = load(newDir);
   const liveBase = base.findings.filter((f) => f.status !== "dismissed");
   const liveCur = cur.findings.filter((f) => f.status !== "dismissed");
-  const baseKeys = new Set(liveBase.map(key));
-  const curKeys = new Set(liveCur.map(key));
-  let resolved = liveBase.filter((f) => !curKeys.has(key(f)));
-  let introduced = liveCur.filter((f) => !baseKeys.has(key(f)));
+  const left = { base: [...liveBase].sort(bySeverity), cur: [...liveCur].sort(bySeverity) };
+  for (const same of [(f) => `${key(f)}
+${fingerprint(f) ?? ""}`, key])
+    left.base = left.base.filter((f) => {
+      const i2 = left.cur.findIndex((g) => same(g) === same(f));
+      if (i2 >= 0) left.cur.splice(i2, 1);
+      return i2 < 0;
+    });
+  let resolved = liveBase.filter((f) => left.base.includes(f));
+  let introduced = liveCur.filter((f) => left.cur.includes(f));
   const retitled = [];
   const introducedLeft = [...introduced];
   const resolvedLeft = [];
@@ -32240,7 +32247,7 @@ function compareRuns(baseDir, newDir) {
   }
   resolved = resolvedLeft;
   introduced = introducedLeft;
-  const worst = (fs2) => new Map([...fs2].sort((a, b) => (SEV_ORDER[b.severity] ?? 9) - (SEV_ORDER[a.severity] ?? 9)).map((f) => [key(f), f]));
+  const worst = (fs2) => new Map([...fs2].sort((a, b) => bySeverity(b, a)).map((f) => [key(f), f]));
   const worstBase = worst(liveBase);
   const worsened = [...[...worst(liveCur)].flatMap(([k, to]) => worstBase.has(k) ? [{ from: worstBase.get(k), to }] : []), ...retitled].filter(
     (p) => p.to.kind !== "opportunity" && (SEV_ORDER[p.to.severity] ?? 9) < (SEV_ORDER[p.from.severity] ?? 9)
