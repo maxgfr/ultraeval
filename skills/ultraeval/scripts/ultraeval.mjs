@@ -31841,10 +31841,9 @@ function checkRun(runDir, opts = {}) {
   if (sinceRef) {
     const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
     let changed = null;
+    const list = (args2) => execFileSync3("git", ["-C", targetAbs, ...args2, "-z"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
     try {
-      changed = new Set(
-        execFileSync3("git", ["-C", targetAbs, "diff", "--name-only", sinceRef], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((l) => l.trim()).filter(Boolean)
-      );
+      changed = /* @__PURE__ */ new Set([...list(["diff", "--relative", "--name-only", sinceRef]), ...list(["ls-files", "--others", "--exclude-standard"])]);
     } catch {
       (opts.strictScope ? errors : warnings).push(`diff scope: could not resolve ${sinceRef} in the target \u2014 out-of-scope findings not checked`);
     }

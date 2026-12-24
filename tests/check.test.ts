@@ -361,6 +361,26 @@ describe("check — grounding gate", () => {
     expect(r.warnings.join(" ")).not.toMatch(/F1[^0-9].*unchanged|F1[^0-9].*diff scope/); // app.js changed — in scope
   });
 
+  it("diff scope: knows the changed files of a target that is a folder of its repository", () => {
+    const cite = (id: string, ref: string) => ({ ...genuine, id, evidence: [{ ref }] });
+    const run = scaffold([cite("F1", "app.js:3"), cite("F2", "déjà.js:1"), cite("F3", "new.js:1"), cite("F4", "lib.js:1")]);
+    const cfgPath = join(run, "eval.config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    const target = cfg.targetAbs;
+    const git = (args: string[]) => execFileSync("git", ["-C", join(target, ".."), "-c", "user.email=t@t", "-c", "user.name=t", ...args], { stdio: "ignore" });
+    writeFileSync(join(target, "lib.js"), "same\n");
+    writeFileSync(join(target, "déjà.js"), "before\n");
+    git(["init", "-q"]);
+    git(["add", "target"]);
+    git(["commit", "-q", "-m", "base"]);
+    writeFileSync(join(target, "app.js"), "line1\nline2\nline3 changed\nline4\nline5\n");
+    writeFileSync(join(target, "déjà.js"), "after\n");
+    writeFileSync(join(target, "new.js"), "not tracked yet\n");
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, provenance: { sinceRef: "HEAD" } }));
+    const outside = checkRun(run, { strictScope: true }).errors.filter((e) => /outside the diff scope/.test(e));
+    expect(outside.map((e) => e.slice(0, 2))).toEqual(["F4"]);
+  });
+
   it("diff scope: --strict-scope promotes the out-of-scope citation to a hard failure (FIX-009)", () => {
     const run = scaffold([genuine, { ...genuine, id: "F2", evidence: [{ ref: "lib.js:1" }] }]);
     const cfgPath = join(run, "eval.config.json");

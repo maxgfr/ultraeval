@@ -281,13 +281,15 @@ export function checkRun(runDir: string, opts: CheckOpts = {}): CheckResult {
   if (sinceRef) {
     const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
     let changed: Set<string> | null = null;
+    // Target-relative paths, as the citations are, even when the target is a folder of
+    // its repository; -z, or git quotes a name that is not plain ASCII.
+    const list = (args: string[]) =>
+      execFileSync("git", ["-C", targetAbs, ...args, "-z"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 })
+        .split("\0")
+        .filter(Boolean);
     try {
-      changed = new Set(
-        execFileSync("git", ["-C", targetAbs, "diff", "--name-only", sinceRef], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-          .split("\n")
-          .map((l) => l.trim())
-          .filter(Boolean),
-      );
+      // A file git does not track yet is a change too.
+      changed = new Set([...list(["diff", "--relative", "--name-only", sinceRef]), ...list(["ls-files", "--others", "--exclude-standard"])]);
     } catch {
       // --strict-scope asked for a gate: a scope nobody could check is not a pass.
       (opts.strictScope ? errors : warnings).push(`diff scope: could not resolve ${sinceRef} in the target — out-of-scope findings not checked`);
