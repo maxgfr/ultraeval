@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.33.31](https://github.com/maxgfr/ultraeval/compare/v1.33.30...v1.33.31) (2026-12-24)
+
+### Bug Fixes
+
+* **backlog:** chain two tasks on one file when its path is spelled two ways ([c56d80d](https://github.com/maxgfr/ultraeval/commit/c56d80d82d62e9c342033d7c219dc82799aa54e3))
+* **benchmark:** leave an experiment untouched when its import is refused ([ff2637d](https://github.com/maxgfr/ultraeval/commit/ff2637dc93d968f97392d07669734fb9fbedc214))
+* **check:** know the changed files of a target that is a folder of its repository ([853d157](https://github.com/maxgfr/ultraeval/commit/853d157e439b4b417a336ba3f46a3f020251f026))
+* **compare:** count a second finding that shares the title of a known one ([1fad7b1](https://github.com/maxgfr/ultraeval/commit/1fad7b188f45405dac1984609a364cdcea50511f))
+* **compare:** refuse the one-shot score a run kept after its upgrade ([ede0db3](https://github.com/maxgfr/ultraeval/commit/ede0db3dd5183223fd255d07989f73693db424e8))
+* **mcp:** read the target of the run, not the folder the server runs in ([6844aea](https://github.com/maxgfr/ultraeval/commit/6844aea709040b21e650b0a0f5376e4d92a2dcd8))
+* **sarif:** write a file name with a hash, a percent or a space as a URI ([2ce5405](https://github.com/maxgfr/ultraeval/commit/2ce5405ba52aa7ef303fb8492846a17b514fc49d))
+* **score:** give one voice to a judge recorded twice under one lens ([27f1042](https://github.com/maxgfr/ultraeval/commit/27f10421ac520a5c8f1a94e59ff064823434adce))
+* **score:** keep the ledger readable when its last line was left open ([4f9e117](https://github.com/maxgfr/ultraeval/commit/4f9e1179b0949f201897eb85ad34043bd7995062))
+* **verify-fix:** keep the tasks closed while the command was running ([42c5ae5](https://github.com/maxgfr/ultraeval/commit/42c5ae5dfa50ff70d09ee33849c57ad3f1c3ee97))
+* **verify:** count a trap missing from the verdicts file as not graded ([359665f](https://github.com/maxgfr/ultraeval/commit/359665f7428caa79e972ab8b7ecfd994933ab9e6))
+* **verify:** forget the traps of a worklist that was replaced ([cde35f4](https://github.com/maxgfr/ultraeval/commit/cde35f4d8f1f56b6f324b7bb4349be3662f52e41))
+* **verify:** ignore the support of a place the finding does not cite ([8df0686](https://github.com/maxgfr/ultraeval/commit/8df0686d55f3db312d59c83952e5e4aa98daf49e))
+* **verify:** keep the verdicts written under another key when the worklist is made again ([a27d68a](https://github.com/maxgfr/ultraeval/commit/a27d68adbe1822203707149f80a014d50f543c17))
+* **verify:** never let an old worklist vouch for a claim edited since ([13b34fb](https://github.com/maxgfr/ultraeval/commit/13b34fb818c54ac9bcc8a0d23f6c637c75608ac7))
+
 ## [1.33.30](https://github.com/maxgfr/ultraeval/compare/v1.33.29...v1.33.30) (2026-12-23)
 
 ### Bug Fixes
