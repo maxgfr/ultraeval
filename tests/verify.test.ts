@@ -108,6 +108,21 @@ describe("verify — worklist + reduce", () => {
     expect(runVerify(run).saved).toBeUndefined(); // a blank worklist is still replaced
   });
 
+  it("an old worklist applied again does not vouch for a claim edited since", () => {
+    const run = scaffold([f1]);
+    const file = verdicts(
+      run,
+      runVerify(run).pairs.map((p) => ({ ...p, verdict: "supported" })),
+    );
+    expect(applyVerdicts(run, file).ok).toBe(true);
+    writeFileSync(join(run, "findings.json"), JSON.stringify({ findings: [{ ...f1, statement: "SQL is never built by string concatenation" }] }));
+    const r = applyVerdicts(run, file);
+    expect(r.ok).toBe(false);
+    expect(r.ungraded).toEqual([{ claimId: "F1", evidenceRef: "app.js:3" }]);
+    // The short documented row carries no claim: it grades the one of today.
+    expect(applyVerdicts(run, verdicts(run, [{ claimId: "F1", evidenceRef: "app.js:3", verdict: "supported" }])).ok).toBe(true);
+  });
+
   it("forgets the traps of the worklist it replaces: a later finding takes their ids", () => {
     const run = scaffold([f1, f2]);
     runVerify(run, { honeypots: 1 }); // the trap is F3

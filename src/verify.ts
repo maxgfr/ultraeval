@@ -314,7 +314,9 @@ export function applyVerdicts(runDir: string, spec: string): VerifyResult {
   // Honeypot verdicts never reach the findings ledger — they grade the skeptic.
   const statements = new Map(doc.findings.map((f) => [f.id, f.statement]));
   const result = reduceVerdicts(
-    all.filter((v) => !trapIds.has(v.claimId)).map((v) => ({ ...v, gradedClaim: statements.get(v.claimId) })),
+    // A worklist row says which claim was graded: an old file applied again must not
+    // vouch for the claim as it reads today.
+    all.filter((v) => !trapIds.has(v.claimId)).map((v) => ({ ...v, gradedClaim: v.claim ?? statements.get(v.claimId) })),
     doc.findings,
   );
   // The same coverage `check --require-verify` asks for: one graded citation does

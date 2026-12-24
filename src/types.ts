@@ -219,6 +219,7 @@ export interface VerifyTodo {
 export interface VerdictItem {
   claimId: string;
   evidenceRef?: string;
+  claim?: string; // the statement as the worklist showed it
   verdict: Verdict;
   note?: string;
   gradedClaim?: string; // the finding's statement at --apply time: editing it afterwards voids the verdict
