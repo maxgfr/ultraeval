@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,6 +96,34 @@ describe("verify — worklist + reduce", () => {
     }
     const again = runVerify(run, { honeypots: 2 });
     expect(JSON.stringify(again)).toBe(JSON.stringify(todo)); // seeded, not Math.random
+  });
+
+  it("forgets the traps of the worklist it replaces: a later finding takes their ids", () => {
+    const run = scaffold([f1, f2]);
+    runVerify(run, { honeypots: 1 }); // the trap is F3
+    const f3 = { ...f2, id: "F3", title: "Unsafe default", statement: "the library exposes libC by default", evidence: [{ ref: "lib.js:3" }] };
+    writeFileSync(join(run, "findings.json"), JSON.stringify({ findings: [f1, f2, f3] }));
+    const todo = runVerify(run);
+    const r = applyVerdicts(
+      run,
+      verdicts(
+        run,
+        todo.pairs.map((p) => ({ ...p, verdict: "supported" })),
+      ),
+    );
+    expect(r.honeypots).toBeUndefined();
+    expect(r.adjudicated).toBe(3);
+    expect(r.ok).toBe(true);
+  });
+
+  it("a slice forgets the traps of the whole worklist and of a wider slicing, not its neighbours'", () => {
+    const run = scaffold([f1, f2, { ...f1, id: "F3", evidence: [{ ref: "app.js:1" }] }, { ...f2, id: "F4", evidence: [{ ref: "lib.js:1" }] }]);
+    const truth = () => readdirSync(run).filter((e) => e.startsWith("VERIFY.honeypots"));
+    runVerify(run, { honeypots: 1 });
+    writeFileSync(join(run, "VERIFY.honeypots.7.json"), '{"claimIds":["F12"]}');
+    runVerify(run, { shards: 2, shard: 0, honeypots: 1 });
+    runVerify(run, { shards: 2, shard: 1, honeypots: 1 });
+    expect(truth()).toEqual(["VERIFY.honeypots.0.json", "VERIFY.honeypots.1.json"]);
   });
 
   it("runVerify returns the actually-planted honeypot count when planting succeeds", () => {

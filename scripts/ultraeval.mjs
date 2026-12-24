@@ -31375,7 +31375,7 @@ function initRun(opts) {
 }
 
 // src/verify.ts
-import { readdirSync as readdirSync5, renameSync as renameSync6 } from "fs";
+import { readdirSync as readdirSync5, renameSync as renameSync6, rmSync as rmSync7 } from "fs";
 import { isAbsolute as isAbsolute12, join as join38, resolve as resolve14 } from "path";
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -31444,6 +31444,7 @@ function runVerify(runDir, opts = {}) {
   if (opts.shards && opts.shard !== void 0) pairs = pairs.filter((_, i2) => i2 % opts.shards === opts.shard);
   const sh2 = opts.shards !== void 0 && opts.shard !== void 0;
   let planted;
+  dropReplacedTruth(runDir, sh2 ? opts.shards : void 0, opts.shard);
   if (opts.honeypots && opts.honeypots > 0) {
     const h = plantHoneypots(runDir, pairs, opts.honeypots, opts.shard);
     pairs = h.pairs;
@@ -31458,6 +31459,14 @@ function runVerify(runDir, opts = {}) {
   if (full.beyondCap) out2.beyondCap = full.beyondCap;
   if (saved) out2.saved = saved;
   return out2;
+}
+function dropReplacedTruth(runDir, shards, shard) {
+  for (const e of readdirSync5(runDir)) {
+    const m = /^VERIFY\.honeypots(?:\.(\d+))?\.json$/.exec(e);
+    if (!m) continue;
+    const i2 = m[1] === void 0 ? void 0 : Number(m[1]);
+    if (shards === void 0 || i2 === void 0 || i2 === shard || i2 >= shards) rmSync7(join38(runDir, e), { force: true });
+  }
 }
 function plantHoneypots(runDir, pairs, n, shard) {
   if (pairs.length < 2) return { pairs, planted: 0 };
@@ -32664,7 +32673,7 @@ function writeSarif(runDir, out2) {
 }
 
 // src/clean.ts
-import { readdirSync as readdirSync6, rmSync as rmSync7 } from "fs";
+import { readdirSync as readdirSync6, rmSync as rmSync8 } from "fs";
 import { join as join44 } from "path";
 var DERIVED = ["VERIFY.todo.json", "VERIFY.md", "VERIFY.json", "VERIFY.honeypots.json", "index.html", "index.md", "eval.sarif"];
 function clean(runDir, opts = {}) {
@@ -32674,7 +32683,7 @@ function clean(runDir, opts = {}) {
   }
   if (opts.all) {
     if (exists(runDir)) {
-      rmSync7(runDir, { recursive: true, force: true });
+      rmSync8(runDir, { recursive: true, force: true });
       removed.push(runDir);
     }
     return removed;
@@ -32682,14 +32691,14 @@ function clean(runDir, opts = {}) {
   for (const name2 of DERIVED) {
     const p = join44(runDir, name2);
     if (exists(p)) {
-      rmSync7(p, { force: true });
+      rmSync8(p, { force: true });
       removed.push(p);
     }
   }
   if (exists(runDir)) {
     for (const e of readdirSync6(runDir)) {
       if (/^VERIFY\.(todo\.|honeypots\.)?\d+\.(json|md)$/.test(e)) {
-        rmSync7(join44(runDir, e), { force: true });
+        rmSync8(join44(runDir, e), { force: true });
         removed.push(join44(runDir, e));
       }
     }
@@ -33188,7 +33197,7 @@ function oneshotRun(opts, engineAbs) {
 }
 
 // src/plan.ts
-import { rmSync as rmSync8 } from "fs";
+import { rmSync as rmSync9 } from "fs";
 import { join as join47 } from "path";
 function planRun(runDir, engineAbs, opts = {}) {
   let cfg = readJson(join47(runDir, "eval.config.json"));
@@ -33199,7 +33208,7 @@ function planRun(runDir, engineAbs, opts = {}) {
     written.push(p);
   };
   if (cfg.oneshot || cfg.provenance?.profile) {
-    rmSync8(join47(runDir, "ONESHOT.md"), { force: true });
+    rmSync9(join47(runDir, "ONESHOT.md"), { force: true });
     const { oneshot: _oneshot, ...rest } = cfg;
     cfg = rest;
     if (cfg.provenance?.profile) {
@@ -33211,10 +33220,10 @@ function planRun(runDir, engineAbs, opts = {}) {
   writeJson(join47(runDir, "eval.config.json"), cfg);
   written.push(join47(runDir, "eval.config.json"));
   if (opts.eco === true) {
-    rmSync8(join47(runDir, "eval.workflow.mjs"), { force: true });
+    rmSync9(join47(runDir, "eval.workflow.mjs"), { force: true });
     w("RUNBOOK.md", runbookMd(cfg, runDir, engineAbs));
   } else {
-    rmSync8(join47(runDir, "RUNBOOK.md"), { force: true });
+    rmSync9(join47(runDir, "RUNBOOK.md"), { force: true });
     w("eval.workflow.mjs", workflowScript(cfg, runDir, engineAbs));
   }
   for (const [name2, content] of Object.entries(agentContracts(cfg, runDir, engineAbs))) w(`agents/${name2}.md`, content);

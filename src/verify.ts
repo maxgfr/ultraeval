@@ -1,4 +1,4 @@
-import { readdirSync, renameSync } from "node:fs";
+import { readdirSync, renameSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { CAPS, VALID_VERDICTS } from "./types.js";
 import type { EvalConfig, Finding, FindingsDoc, Verdict, VerdictItem, VerdictsFile, VerifyPair, VerifyResult, VerifyTodo } from "./types.js";
@@ -110,6 +110,7 @@ export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
   if (opts.shards && opts.shard !== undefined) pairs = pairs.filter((_, i) => i % (opts.shards as number) === opts.shard);
   const sh = opts.shards !== undefined && opts.shard !== undefined;
   let planted: number | undefined;
+  dropReplacedTruth(runDir, sh ? opts.shards : undefined, opts.shard);
   if (opts.honeypots && opts.honeypots > 0) {
     const h = plantHoneypots(runDir, pairs, opts.honeypots, opts.shard);
     pairs = h.pairs;
@@ -126,6 +127,18 @@ export function runVerify(runDir: string, opts: VerifyOpts = {}): VerifyTodo {
   if (full.beyondCap) out.beyondCap = full.beyondCap;
   if (saved) out.saved = saved;
   return out;
+}
+
+// The traps of a worklist this one replaces are gone with it: their ids are the next
+// free ones, so a finding recorded since takes one of them, and its verdict would be
+// read as a trap's. A slice replaces its own index and whatever is not a slice of N.
+function dropReplacedTruth(runDir: string, shards?: number, shard?: number): void {
+  for (const e of readdirSync(runDir)) {
+    const m = /^VERIFY\.honeypots(?:\.(\d+))?\.json$/.exec(e);
+    if (!m) continue;
+    const i = m[1] === undefined ? undefined : Number(m[1]);
+    if (shards === undefined || i === undefined || i === shard || i >= shards) rmSync(join(runDir, e), { force: true });
+  }
 }
 
 // Fabricate N trap pairs — one finding's claim glued to ANOTHER finding's
