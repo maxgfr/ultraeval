@@ -1,5 +1,5 @@
 import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
-import { join, posix, relative, sep } from "node:path";
+import { join, posix, relative, resolve, sep } from "node:path";
 import type { Backlog, EvalConfig, Finding, FixTask, Severity, VerifyResult } from "./types.js";
 import { SEVERITY_DEFS } from "./types.js";
 import {
@@ -236,6 +236,18 @@ function verifyCommandFor(testFile: string, suite: string | null, targetAbs: str
   return runner ? `${suite} && ${runner} ${file}` : suite;
 }
 
+// The tasks verify-fix closed, by finding: the ids are positions, and a finding
+// recorded since moves them. One whose test is gone is open again.
+function closedTasks(runDir: string, targetAbs: string): Map<string, FixTask> {
+  let tasks: FixTask[];
+  try {
+    tasks = readJson<Backlog>(join(runDir, "BACKLOG.json")).tasks;
+  } catch {
+    return new Map(); // no earlier backlog, or one that says nothing
+  }
+  return new Map((tasks ?? []).filter((t) => t.status === "done" && exists(resolve(targetAbs, t.red.testFile))).map((t) => [t.findingId, t]));
+}
+
 export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
   const cfg = readJson<EvalConfig>(join(runDir, "eval.config.json"));
   const findingsPath = join(runDir, "findings.json");
@@ -266,15 +278,20 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
       return vb - va;
     });
 
+  const closed = closedTasks(runDir, targetAbs);
   const taken = new Set<string>();
   const tasks: FixTask[] = confirmed.map((f, i) => {
     const targets = targetsOf(f);
     const isOpp = f.kind === "opportunity";
     const id = `FIX-${String(i + 1).padStart(3, "0")}`;
+    const rationale = f.failureScenario || f.statement;
+    // A finding written anew under the same id is new work.
+    const before = closed.get(f.id);
+    const done = before && before.title === f.title && before.rationale === rationale ? before : undefined;
     // Never point the RED test at a file the target already ships — pick a fresh,
     // task-specific path and record that the agent is expected to AUTHOR it, so
     // verify-fix can fail closed unless a genuine failing-test-first was written.
-    const testFile = freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
+    const testFile = done?.red.testFile ?? freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
     taken.add(testFile.toLowerCase());
     return {
       id,
@@ -282,11 +299,11 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
       kind: f.kind ?? "defect",
       priority: prio(f),
       title: f.title,
-      rationale: f.failureScenario || f.statement,
+      rationale,
       targets,
       red: {
         testFile,
-        expectedNew: !exists(join(targetAbs, testFile)),
+        expectedNew: done ? done.red.expectedNew : !exists(join(targetAbs, testFile)),
         description: isOpp
           ? `Write a spec/characterization test that pins the desired behavior: ${f.recommendation || f.statement}`
           : f.failureScenario
@@ -307,6 +324,7 @@ export function buildBacklog(runDir: string, opts: BacklogOpts = {}): Backlog {
         command: verifyCommandFor(testFile, verifyCommand, targetAbs, conv),
       },
       dependsOn: [],
+      ...(done ? { status: "done" as const, verifiedAt: done.verifiedAt } : {}),
     };
   });
 

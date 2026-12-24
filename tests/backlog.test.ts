@@ -92,6 +92,37 @@ describe("backlog — TDD fix cards", () => {
     expect(() => buildBacklog(run)).toThrow(/no findings\.json — record findings first/);
   });
 
+  it("keeps a task done when the backlog is built again, wherever the finding now stands", () => {
+    const run = scaffold([mk("F1", "P1", "confirmed"), mk("F2", "P1", "confirmed")]);
+    const cfg = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8"));
+    const first = buildBacklog(run);
+    const closed = first.tasks[0]!;
+    const test = join(cfg.targetAbs, closed.red.testFile);
+    mkdirSync(dirname(test), { recursive: true });
+    writeFileSync(test, "x");
+    Object.assign(closed, { status: "done", verifiedAt: "2026-12-01T00:00:00.000Z" });
+    writeFileSync(join(run, "BACKLOG.json"), JSON.stringify(first));
+    writeFileSync(
+      join(run, "findings.json"),
+      JSON.stringify({ findings: [mk("F0", "P0", "confirmed"), mk("F1", "P1", "confirmed"), mk("F2", "P1", "confirmed")] }),
+    );
+    const again = buildBacklog(run);
+    expect(again.tasks.map((t) => [t.id, t.findingId, t.status])).toEqual([
+      ["FIX-001", "F0", undefined],
+      ["FIX-002", "F1", "done"],
+      ["FIX-003", "F2", undefined],
+    ]);
+    expect(again.tasks[1]).toMatchObject({ verifiedAt: "2026-12-01T00:00:00.000Z", red: { testFile: closed.red.testFile, expectedNew: true } });
+    // The finding says something else, or its test is gone: the task is open again.
+    const rewritten = { ...mk("F1", "P1", "confirmed"), title: "another problem" };
+    writeFileSync(join(run, "findings.json"), JSON.stringify({ findings: [rewritten] }));
+    expect(buildBacklog(run).tasks[0]!.status).toBeUndefined();
+    writeFileSync(join(run, "BACKLOG.json"), JSON.stringify(first));
+    writeFileSync(join(run, "findings.json"), JSON.stringify({ findings: [mk("F1", "P1", "confirmed")] }));
+    rmSync(test);
+    expect(buildBacklog(run).tasks[0]!.status).toBeUndefined();
+  });
+
   it("codebase tasks get a runnable verify command when the target manifest declares one", () => {
     const run = scaffold([mk("F1", "P1", "confirmed")]);
     const cfg = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8"));

@@ -2,7 +2,7 @@
 
 // src/cli.ts
 import { realpathSync as realpathSync13 } from "fs";
-import { join as join54, resolve as resolve19 } from "path";
+import { join as join54, resolve as resolve20 } from "path";
 import { fileURLToPath as fileURLToPath4, pathToFileURL as pathToFileURL4 } from "url";
 
 // src/analyze.ts
@@ -30490,7 +30490,7 @@ ${a.tests.untested.map((u) => `- \`${u}\``).join("\n")}
 
 // src/backlog.ts
 import { lstatSync as lstatSync7, readdirSync as readdirSync4, statSync as statSync14 } from "fs";
-import { join as join34, posix as posix9, relative as relative11, sep as sep10 } from "path";
+import { join as join34, posix as posix9, relative as relative11, resolve as resolve13, sep as sep10 } from "path";
 
 // src/types.ts
 var VERSION = "1.33.31";
@@ -30695,6 +30695,15 @@ function verifyCommandFor(testFile, suite, targetAbs, conv) {
   const runner = nodeRunnerSkipping(targetAbs, suite, testFile);
   return runner ? `${suite} && ${runner} ${file}` : suite;
 }
+function closedTasks(runDir, targetAbs) {
+  let tasks;
+  try {
+    tasks = readJson(join34(runDir, "BACKLOG.json")).tasks;
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+  return new Map((tasks ?? []).filter((t) => t.status === "done" && exists(resolve13(targetAbs, t.red.testFile))).map((t) => [t.findingId, t]));
+}
 function buildBacklog(runDir, opts = {}) {
   const cfg = readJson(join34(runDir, "eval.config.json"));
   const findingsPath = join34(runDir, "findings.json");
@@ -30718,12 +30727,16 @@ function buildBacklog(runDir, opts = {}) {
     const vb = b.kind === "opportunity" ? opportunityValue(b.impact, b.effort) : 0;
     return vb - va;
   });
+  const closed = closedTasks(runDir, targetAbs);
   const taken = /* @__PURE__ */ new Set();
   const tasks = confirmed.map((f, i2) => {
     const targets = targetsOf(f);
     const isOpp = f.kind === "opportunity";
     const id = `FIX-${String(i2 + 1).padStart(3, "0")}`;
-    const testFile = freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
+    const rationale = f.failureScenario || f.statement;
+    const before = closed.get(f.id);
+    const done = before && before.title === f.title && before.rationale === rationale ? before : void 0;
+    const testFile = done?.red.testFile ?? freshTestFile(guessTestFile(targets, f, conv, targetAbs), id, targetAbs, taken);
     taken.add(testFile.toLowerCase());
     return {
       id,
@@ -30731,11 +30744,11 @@ function buildBacklog(runDir, opts = {}) {
       kind: f.kind ?? "defect",
       priority: prio(f),
       title: f.title,
-      rationale: f.failureScenario || f.statement,
+      rationale,
       targets,
       red: {
         testFile,
-        expectedNew: !exists(join34(targetAbs, testFile)),
+        expectedNew: done ? done.red.expectedNew : !exists(join34(targetAbs, testFile)),
         description: isOpp ? `Write a spec/characterization test that pins the desired behavior: ${f.recommendation || f.statement}` : f.failureScenario ? `Write a failing test that reproduces: ${f.failureScenario}` : `Write a failing test asserting the correct behavior for: ${f.statement}`
       },
       green: {
@@ -30747,7 +30760,8 @@ function buildBacklog(runDir, opts = {}) {
         // string misleads an npm/yarn/bun target. Prose is only a last resort.
         command: verifyCommandFor(testFile, verifyCommand, targetAbs, conv)
       },
-      dependsOn: []
+      dependsOn: [],
+      ...done ? { status: "done", verifiedAt: done.verifiedAt } : {}
     };
   });
   const lastByFile = /* @__PURE__ */ new Map();
@@ -30982,7 +30996,7 @@ function findingRefs(md) {
 // src/init.ts
 import { execFileSync as execFileSync2 } from "child_process";
 import { createHash as createHash4 } from "crypto";
-import { isAbsolute as isAbsolute11, join as join37, resolve as resolve13 } from "path";
+import { isAbsolute as isAbsolute11, join as join37, resolve as resolve14 } from "path";
 
 // src/gitignore.ts
 import { execFileSync } from "child_process";
@@ -31321,7 +31335,7 @@ function gitInfo(targetAbs) {
 }
 var dimensionsHash = (dims) => createHash4("sha256").update(JSON.stringify(dims)).digest("hex").slice(0, 12);
 function initRun(opts) {
-  const targetAbs = resolve13(process.cwd(), opts.target);
+  const targetAbs = resolve14(process.cwd(), opts.target);
   if (!exists(targetAbs)) throw new Error(`target not found: ${opts.target}`);
   const kind = opts.kind ?? detectKind(targetAbs);
   const category = opts.category ?? (kind === "skill" ? "agent skill" : "software project");
@@ -31364,7 +31378,7 @@ function initRun(opts) {
     provenance,
     ...opts.bar !== void 0 && Number.isFinite(opts.bar) ? { meetsBar: opts.bar } : {}
   };
-  const runDir = resolve13(process.cwd(), opts.out);
+  const runDir = resolve14(process.cwd(), opts.out);
   const held = ["findings.json", "VERIFY.json", "judges.jsonl", "scorecard.json"].filter((f) => exists(join37(runDir, f)));
   if (held.length)
     throw new Error(`${runDir} already holds an evaluation (${held.join(", ")}) \u2014 give a new --out, or remove it first with \`clean --run ${opts.out} --all\``);
@@ -31377,7 +31391,7 @@ function initRun(opts) {
 
 // src/verify.ts
 import { readdirSync as readdirSync5, renameSync as renameSync6, rmSync as rmSync7 } from "fs";
-import { isAbsolute as isAbsolute12, join as join38, resolve as resolve14 } from "path";
+import { isAbsolute as isAbsolute12, join as join38, resolve as resolve15 } from "path";
 function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
@@ -31581,7 +31595,7 @@ function loadVerdicts(runDir, spec) {
   const ignored = [];
   const overridden = [];
   for (const f of files) {
-    const p = exists(f) ? f : isAbsolute12(f) ? f : resolve14(runDir, f);
+    const p = exists(f) ? f : isAbsolute12(f) ? f : resolve15(runDir, f);
     if (!exists(p)) throw new Error(`verdicts file not found: ${p} \u2014 pass the filled VERIFY.todo.json or a {"pairs":[...]} file`);
     const data = readJson(p);
     const items = Array.isArray(data) ? data : Array.isArray(data.pairs) ? data.pairs : null;
@@ -32322,7 +32336,7 @@ function runCompare(baseDir, newDir, outDir) {
 // src/benchmark.ts
 import { createHash as createHash5, randomInt, randomUUID as randomUUID2 } from "crypto";
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync23, realpathSync as realpathSync10, statSync as statSync15, writeFileSync as writeFileSync7 } from "fs";
-import { dirname as dirname11, isAbsolute as isAbsolute13, join as join42, relative as relative13, resolve as resolve15 } from "path";
+import { dirname as dirname11, isAbsolute as isAbsolute13, join as join42, relative as relative13, resolve as resolve16 } from "path";
 var MAX_BYTES = 2 * 1024 * 1024;
 var MAX_INPUT_BYTES = 16 * 1024 * 1024;
 var digest = (value) => createHash5("sha256").update(value).digest("hex");
@@ -32381,7 +32395,7 @@ function parseSpec(value, base) {
     tasks.map((t) => t.id),
     "tasks"
   );
-  const inputs = array(raw.inputs ?? [], "inputs", 0, 100).map((p) => resolve15(base, text(p, "input")));
+  const inputs = array(raw.inputs ?? [], "inputs", 0, 100).map((p) => resolve16(base, text(p, "input")));
   unique(inputs, "inputs");
   return {
     version: 1,
@@ -32390,7 +32404,7 @@ function parseSpec(value, base) {
     tokenBudget: number(raw.tokenBudget, "tokenBudget", 1),
     timeBudgetMs: number(raw.timeBudgetMs, "timeBudgetMs", 1),
     repetitions: number(raw.repetitions, "repetitions", 1, 20),
-    skillFile: resolve15(base, text(raw.skillFile, "skillFile")),
+    skillFile: resolve16(base, text(raw.skillFile, "skillFile")),
     inputs,
     tasks
   };
@@ -32403,7 +32417,7 @@ var artifactText = (data) => {
 };
 var writeJson2 = (path, data) => writeFileSync7(path, artifactText(data), { flag: "wx" });
 function prepareBenchmark(specPath, out2) {
-  const spec = parseSpec(json(specPath), dirname11(resolve15(specPath)));
+  const spec = parseSpec(json(specPath), dirname11(resolve16(specPath)));
   read(spec.skillFile);
   const files = [.../* @__PURE__ */ new Set([spec.skillFile, ...spec.inputs])].map((path) => ({ path, sha256: inputDigest(path) }));
   const samples = [];
@@ -32416,7 +32430,7 @@ function prepareBenchmark(specPath, out2) {
     [samples[i2], samples[j]] = [samples[j], samples[i2]];
   }
   const plan = { spec, files, protocolSha256: protocolHash(spec, files, samples), samples };
-  mkdirSync6(dirname11(resolve15(out2)), { recursive: true });
+  mkdirSync6(dirname11(resolve16(out2)), { recursive: true });
   mkdirSync6(out2);
   writeJson2(join42(out2, "BENCHMARK.json"), plan);
   writeJson2(join42(out2, "RESULTS.todo.json"), {
@@ -32470,7 +32484,7 @@ function loadPlan(run2) {
 }
 function outputFile(run2, rel2) {
   if (isAbsolute13(rel2)) throw new Error("Output must be relative to the run");
-  const root = realpathSync10(run2), full = realpathSync10(resolve15(root, rel2)), within3 = relative13(root, full);
+  const root = realpathSync10(run2), full = realpathSync10(resolve16(root, rel2)), within3 = relative13(root, full);
   if (!within3 || within3 === ".." || within3.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute13(within3))
     throw new Error("Output escapes outside the run");
   return full;
@@ -33274,7 +33288,7 @@ function planRun(runDir, engineAbs, opts = {}) {
 // src/fix.ts
 import { spawnSync as spawnSync3 } from "child_process";
 import { statSync as statSync16 } from "fs";
-import { isAbsolute as isAbsolute14, join as join48, resolve as resolve16 } from "path";
+import { isAbsolute as isAbsolute14, join as join48, resolve as resolve17 } from "path";
 function loadBacklog(runDir) {
   const blPath = join48(runDir, "BACKLOG.json");
   if (!exists(blPath)) throw new Error("no BACKLOG.json \u2014 run `backlog --run <run> --tdd` first, then fix");
@@ -33387,7 +33401,7 @@ function verifyFix(runDir, taskId, opts = {}) {
   const task = backlog.tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`no such task ${taskId} in BACKLOG.json`);
   const targetAbs = resolveTargetAbs(cfg.targetAbs, cfg.target, runDir);
-  const redFile = isAbsolute14(task.red.testFile) ? task.red.testFile : resolve16(targetAbs, task.red.testFile);
+  const redFile = isAbsolute14(task.red.testFile) ? task.red.testFile : resolve17(targetAbs, task.red.testFile);
   const redTestExists = exists(redFile);
   const expectedNew = task.red.expectedNew;
   let testFirst = true;
@@ -33811,7 +33825,7 @@ import { createInterface } from "readline";
 
 // src/mcp/handlers.ts
 import { existsSync as existsSync15, readFileSync as readFileSync24, realpathSync as realpathSync11, statSync as statSync17 } from "fs";
-import { isAbsolute as isAbsolute15, join as join52, resolve as resolve17, sep as sep13 } from "path";
+import { isAbsolute as isAbsolute15, join as join52, resolve as resolve18, sep as sep13 } from "path";
 
 // src/run-lock.ts
 var chains = /* @__PURE__ */ new Map();
@@ -33863,7 +33877,7 @@ function requiredRun(args2, defaults) {
   const run2 = str3(args2.run) ?? defaults.defaultRun;
   if (!run2) throw new ToolError("`run` is required: the evaluation run directory.");
   if (!isAbsolute15(run2)) throw new ToolError("`run` must be an absolute path.");
-  const abs = resolve17(run2);
+  const abs = resolve18(run2);
   if (!existsSync15(join52(abs, "eval.config.json"))) {
     throw new ToolError(`no evaluation run at ${abs} \u2014 scaffold one first with ultraeval_init (it writes there).`);
   }
@@ -34052,7 +34066,7 @@ function handleRead(args2, run2) {
     try {
       return realpathSync11(d);
     } catch {
-      return resolve17(d);
+      return resolve18(d);
     }
   });
   if (!roots.some((root) => real === root || real.startsWith(root + sep13))) {
@@ -34501,13 +34515,13 @@ var DECLARED = new Set([...TOOLS2, ...WRITE_TOOLS].map((t) => t.name));
 
 // src/mcp/resources.ts
 import { existsSync as existsSync16, readdirSync as readdirSync7, readFileSync as readFileSync25, realpathSync as realpathSync12, statSync as statSync18 } from "fs";
-import { basename as basename8, dirname as dirname13, join as join53, resolve as resolve18, sep as sep14 } from "path";
+import { basename as basename8, dirname as dirname13, join as join53, resolve as resolve19, sep as sep14 } from "path";
 import { fileURLToPath as fileURLToPath3 } from "url";
 var SKILL_NAME = "ultraeval";
 var URI_SCHEME = "skill://";
 function resolveSkillRoot(moduleDir) {
   const here = moduleDir ?? dirname13(fileURLToPath3(import.meta.url));
-  const candidates = [resolve18(here, ".."), resolve18(here, "..", "skills", SKILL_NAME), resolve18(here, "..", "..", "skills", SKILL_NAME)];
+  const candidates = [resolve19(here, ".."), resolve19(here, "..", "skills", SKILL_NAME), resolve19(here, "..", "..", "skills", SKILL_NAME)];
   return candidates.find((dir) => existsSync16(join53(dir, "SKILL.md")));
 }
 function listResources(moduleDir) {
@@ -34530,7 +34544,7 @@ function readResource(uri, moduleDir) {
   if (!root) throw new ResourceError("no skill payload found next to this build \u2014 nothing to read");
   const rel2 = uri.slice(URI_SCHEME.length);
   if (!rel2) throw new ResourceError("empty resource path");
-  const target = resolve18(root, rel2);
+  const target = resolve19(root, rel2);
   const rootReal = realpathSync12(root);
   let targetReal;
   try {
@@ -34811,14 +34825,14 @@ function startHttpServer(opts = {}) {
   server.requestTimeout = 0;
   server.headersTimeout = 6e4;
   server.keepAliveTimeout = 12e4;
-  return new Promise((resolve20, reject) => {
+  return new Promise((resolve21, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 0, bind, () => {
       server.removeListener("error", reject);
       const addr2 = server.address();
       const port = typeof addr2 === "object" && addr2 ? addr2.port : opts.port ?? 0;
       const host = bind.includes(":") ? `[${bind}]` : bind;
-      resolve20({
+      resolve21({
         server,
         port,
         url: `http://${host}:${port}${MCP_PATH}`,
@@ -34927,7 +34941,7 @@ function sendJson(res, status, body2, origin, extra = {}) {
 }
 var DRAIN_LIMIT = MAX_BODY_BYTES * 8;
 function readBody(req) {
-  return new Promise((resolve20, reject) => {
+  return new Promise((resolve21, reject) => {
     const chunks = [];
     let size = 0;
     let over = false;
@@ -34951,7 +34965,7 @@ function readBody(req) {
     });
     req.on("end", () => {
       if (over) reject(new Error("too large"));
-      else resolve20(Buffer.concat(chunks).toString("utf8"));
+      else resolve21(Buffer.concat(chunks).toString("utf8"));
     });
     req.on("error", reject);
     req.on("aborted", () => reject(new Error("client aborted the request")));
@@ -35253,7 +35267,7 @@ function cmdBacklog(args2) {
   const out2 = str2(args2.out);
   const bl = buildBacklog(run2, { tdd: !!args2.tdd, out: out2 });
   console.log(`ultraeval backlog: ${bl.tasks.length} fix task(s)${args2.tdd ? " + TDD cards" : ""} -> ${out2 ?? run2}`);
-  if (out2 && resolve19(out2) !== resolve19(run2))
+  if (out2 && resolve20(out2) !== resolve20(run2))
     console.log(`warning: BACKLOG.json was written outside the run \u2014 fix and verify-fix read ${join54(run2, "BACKLOG.json")} only, and will not find it there`);
 }
 function cmdStatus(args2) {
@@ -35373,14 +35387,14 @@ var commandHandlers = {
   benchmark: (args2) => {
     const spec = str2(args2.spec), out2 = str2(args2.out), run2 = str2(args2.run), results = str2(args2.results), judgments = str2(args2.judgments);
     let result;
-    if (spec && out2 && !run2 && !results && !judgments) result = prepareBenchmark(resolve19(spec), resolve19(out2));
-    else if (run2 && results && !spec && !out2 && !judgments) result = ingestBenchmarkResults(resolve19(run2), resolve19(results));
-    else if (run2 && judgments && !spec && !out2 && !results) result = judgeBenchmark(resolve19(run2), resolve19(judgments));
+    if (spec && out2 && !run2 && !results && !judgments) result = prepareBenchmark(resolve20(spec), resolve20(out2));
+    else if (run2 && results && !spec && !out2 && !judgments) result = ingestBenchmarkResults(resolve20(run2), resolve20(results));
+    else if (run2 && judgments && !spec && !out2 && !results) result = judgeBenchmark(resolve20(run2), resolve20(judgments));
     else throw new Error("benchmark requires exactly --spec/--out, --run/--results, or --run/--judgments");
     if (args2.json) console.log(JSON.stringify(result, null, 2));
     else
       console.log(
-        `ultraeval benchmark: ${spec ? "protocol prepared; no tasks executed" : results ? "observations imported; blinded review pending" : "observed comparison written"} -> ${resolve19(out2 ?? run2)}`
+        `ultraeval benchmark: ${spec ? "protocol prepared; no tasks executed" : results ? "observations imported; blinded review pending" : "observed comparison written"} -> ${resolve20(out2 ?? run2)}`
       );
   },
   init: cmdInit,
