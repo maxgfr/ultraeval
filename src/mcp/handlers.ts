@@ -13,6 +13,7 @@ import { defaultLedgerPath, readHistory, scoreRun } from "../score.js";
 import { statusRun } from "../status.js";
 import { runVerify } from "../verify.js";
 import { withRunLock } from "../run-lock.js";
+import { resolveTargetAbs } from "../util.js";
 
 // Where a tool name becomes work. Every handler calls the same library
 // functions the CLI does — nothing here shells out to `ultraeval`, and nothing
@@ -85,8 +86,11 @@ function requiredRun(args: Record<string, unknown>, defaults: HandlerDefaults): 
 // and this, so a finding's real code can be opened without a second argument.
 function targetOf(run: string): string | undefined {
   try {
-    const cfg = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8")) as { target?: string };
-    return typeof cfg.target === "string" ? cfg.target : undefined;
+    const cfg = JSON.parse(readFileSync(join(run, "eval.config.json"), "utf8")) as { target?: string; targetAbs?: string };
+    if (typeof cfg.target !== "string") return undefined;
+    // `target` is what was typed, "." as often as not: taken as it is, it would name
+    // the folder this server was started in.
+    return resolveTargetAbs(cfg.targetAbs ?? "", cfg.target, run);
   } catch {
     return undefined;
   }

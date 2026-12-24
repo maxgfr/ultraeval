@@ -192,3 +192,14 @@ describe("guardrails", () => {
     expect(JSON.parse(result.content[0]!.text).run).toBe(RUN);
   });
 });
+
+describe("a run initialized with a relative target", () => {
+  it("analyzes and reads its target, not the folder the server was started in", async () => {
+    const run = join(RUN, "..", "relative-run");
+    mkdirSync(run);
+    writeFileSync(join(run, "eval.config.json"), JSON.stringify({ target: ".", targetAbs: TARGET, kind: "codebase", dimensions: [], version: "0.0.0" }));
+    expect((await ok("ultraeval_read", { run, path: join(TARGET, "src", "index.js") })).content).toContain("function add");
+    expect(await errorText("ultraeval_read", { run, path: join(process.cwd(), "package.json") })).toMatch(/outside the run and its target/);
+    expect(((await ok("ultraeval_analyze", { run })).analysis as { target: string }).target).toBe(TARGET);
+  });
+});

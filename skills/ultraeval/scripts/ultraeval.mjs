@@ -33832,7 +33832,8 @@ function requiredRun(args2, defaults) {
 function targetOf(run2) {
   try {
     const cfg = JSON.parse(readFileSync24(join52(run2, "eval.config.json"), "utf8"));
-    return typeof cfg.target === "string" ? cfg.target : void 0;
+    if (typeof cfg.target !== "string") return void 0;
+    return resolveTargetAbs(cfg.targetAbs ?? "", cfg.target, run2);
   } catch {
     return void 0;
   }
