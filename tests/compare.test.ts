@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -63,6 +63,14 @@ describe("compare — profile/scope comparability", () => {
     const r = compareRuns(base, cur);
     expect(r.warnings.join(" ")).toMatch(/one-shot/);
     expect(gateFailures(r).join(" ")).toMatch(/one-shot/);
+  });
+
+  it("--gate still refuses the score of a one-shot run once `plan` upgraded it", () => {
+    const base = withConfig(runDir([f("bug A")], 80), dims, prov());
+    const cur = withConfig(runDir([f("bug A")], 84), dims, prov()); // plan cleared the profile
+    const card = JSON.parse(readFileSync(join(cur, "scorecard.json"), "utf8"));
+    writeFileSync(join(cur, "scorecard.json"), JSON.stringify({ ...card, oneshot: true }));
+    expect(gateFailures(compareRuns(base, cur)).join(" ")).toMatch(/one-shot/);
   });
 
   it("warns when the two runs declare different file scopes (not gateable info, just a caveat)", () => {

@@ -32197,7 +32197,8 @@ function comparabilityWarnings(base, cur) {
       warnings.push(`protocol versions differ (${bp.protocolVersion} \u2192 ${cp.protocolVersion}) \u2014 score delta is not comparable across protocol versions`);
     if (bp.rubricVersion !== cp.rubricVersion)
       warnings.push(`rubric versions differ (${bp.rubricVersion} \u2192 ${cp.rubricVersion}) \u2014 score delta is not comparable across rubric versions`);
-    if ((bp.profile ?? "full") !== (cp.profile ?? "full"))
+    const profileOf = (side, p) => side.score?.oneshot ? "oneshot" : p.profile ?? "full";
+    if (profileOf(base, bp) !== profileOf(cur, cp))
       warnings.push("one-shot vs full-pipeline comparison \u2014 the two runs have different rigor; the delta is indicative only");
     if (JSON.stringify(bp.scope ?? []) !== JSON.stringify(cp.scope ?? []))
       warnings.push(

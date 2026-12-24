@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { readRatedFindings } from "./score.js";
-import type { EvalConfig, Finding, Scorecard } from "./types.js";
+import type { EvalConfig, Finding, Provenance, Scorecard } from "./types.js";
 import { MEETS_BAR } from "./types.js";
 import { exists, parseEvidenceRef, provLine, readJson, SEV_ORDER, titleKey, writeText } from "./util.js";
 
@@ -66,10 +66,13 @@ function comparabilityWarnings(base: Side, cur: Side): string[] {
       warnings.push(`protocol versions differ (${bp.protocolVersion} → ${cp.protocolVersion}) — score delta is not comparable across protocol versions`);
     if (bp.rubricVersion !== cp.rubricVersion)
       warnings.push(`rubric versions differ (${bp.rubricVersion} → ${cp.rubricVersion}) — score delta is not comparable across rubric versions`);
+    // A scorecard keeps the rigor it was made with: `plan` turns a one-shot run into a
+    // full one, not the score it already has.
+    const profileOf = (side: Side, p: Provenance) => (side.score?.oneshot ? "oneshot" : (p.profile ?? "full"));
     // Profile mismatch is the one caveat --gate refuses outright (gateFailures
     // keys on this exact phrase): a single-pass indicative read cannot gate —
     // or be gated by — the normed full pipeline.
-    if ((bp.profile ?? "full") !== (cp.profile ?? "full"))
+    if (profileOf(base, bp) !== profileOf(cur, cp))
       warnings.push("one-shot vs full-pipeline comparison — the two runs have different rigor; the delta is indicative only");
     if (JSON.stringify(bp.scope ?? []) !== JSON.stringify(cp.scope ?? []))
       warnings.push(
