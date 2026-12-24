@@ -476,6 +476,17 @@ describe("history — reading and formatting the score-trend ledger (FIX-022)", 
     return file;
   }
 
+  it("appendHistory starts a new line when the ledger lost its last one", () => {
+    const run = scaffold([{ dimensionScores: FULL, meetsExpectations: true, calibration: CALIBRATED }]);
+    scoreRun(run);
+    const file = join(run, "ledger.jsonl");
+    appendHistory(run, file);
+    writeFileSync(file, readFileSync(file, "utf8").trimEnd());
+    appendHistory(run, file);
+    expect(readHistory(file)).toHaveLength(2);
+    expect(readFileSync(file, "utf8").split("\n")).toHaveLength(3); // two entries, one newline each
+  });
+
   it("readHistory returns [] for a missing ledger (never throws)", () => {
     expect(readHistory(join(tmpdir(), `ue-nope-${Date.now()}.jsonl`))).toEqual([]);
   });

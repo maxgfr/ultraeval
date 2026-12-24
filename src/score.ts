@@ -267,7 +267,10 @@ export function appendHistory(runDir: string, file: string): HistoryEntry {
     ...(sc.oneshot ? { oneshot: true } : {}),
   };
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  // An editor or a merge may have left the last line open: glued to it, this entry
+  // would make both unreadable.
+  const open = exists(file) && /[^\n]$/.test(readText(file));
+  appendFileSync(file, `${open ? "\n" : ""}${JSON.stringify(entry)}\n`);
   return entry;
 }
 

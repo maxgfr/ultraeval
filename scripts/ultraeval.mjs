@@ -32093,7 +32093,8 @@ function appendHistory(runDir, file) {
     ...sc.oneshot ? { oneshot: true } : {}
   };
   mkdirSync5(dirname10(file), { recursive: true });
-  appendFileSync(file, `${JSON.stringify(entry2)}
+  const open = exists(file) && /[^\n]$/.test(readText(file));
+  appendFileSync(file, `${open ? "\n" : ""}${JSON.stringify(entry2)}
 `);
   return entry2;
 }
