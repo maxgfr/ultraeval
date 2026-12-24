@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { checkRun } from "../src/check.js";
 import { applyVerdicts, reduceVerdicts, runVerify } from "../src/verify.js";
 
 const tmps: string[] = [];
@@ -135,6 +136,18 @@ describe("verify — worklist + reduce", () => {
     );
     expect(r.honeypots?.ungraded).toEqual(["F3"]);
     expect(r.ok).toBe(false);
+  });
+
+  it("evidence the finding does not cite cannot support it", () => {
+    const run = scaffold([f1]);
+    const rows = [
+      { claimId: "F1", evidenceRef: "app.js:3", verdict: "unsupported" },
+      { claimId: "F1", evidenceRef: "lib.js:2", verdict: "supported" },
+    ];
+    const r = applyVerdicts(run, verdicts(run, rows));
+    expect(r.failures).toEqual(["F1"]);
+    expect(r.ok).toBe(false);
+    expect(checkRun(run, { semantic: true, requireVerify: true }).ok).toBe(false);
   });
 
   it("forgets the traps of the worklist it replaces: a later finding takes their ids", () => {

@@ -221,7 +221,11 @@ function renderWorklistMd(todo: VerifyTodo): string {
 // Phase B — reduce filled verdicts to a pass/fail ledger.
 export function reduceVerdicts(verdicts: VerdictItem[], findings: Finding[]): VerifyResult {
   const nonDismissed = (findings ?? []).filter((f) => f.status !== "dismissed").map((f) => f.id);
-  const clean = (verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict as Verdict));
+  const valid = (verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict as Verdict));
+  // Support counts only for a place the finding cites today; a refusal always does.
+  const cited = new Map((findings ?? []).map((f) => [f.id, new Set((Array.isArray(f.evidence) ? f.evidence : []).map((e) => e?.ref))]));
+  const beside = (v: VerdictItem) => v.evidenceRef !== undefined && cited.get(v.claimId)?.has(v.evidenceRef) === false;
+  const clean = valid.filter((v) => !((v.verdict === "supported" || v.verdict === "partial") && beside(v)));
   const byFinding = new Map<string, VerdictItem[]>();
   for (const v of clean) {
     const arr = byFinding.get(v.claimId) ?? [];
@@ -256,7 +260,7 @@ export function reduceVerdicts(verdicts: VerdictItem[], findings: Finding[]): Ve
     unsupported,
     failures,
     unadjudicated,
-    verdicts: clean,
+    verdicts: valid,
   };
 }
 

@@ -31536,7 +31536,10 @@ function renderWorklistMd(todo) {
 }
 function reduceVerdicts(verdicts, findings) {
   const nonDismissed = (findings ?? []).filter((f) => f.status !== "dismissed").map((f) => f.id);
-  const clean2 = (verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict));
+  const valid = (verdicts ?? []).filter((v) => v && VALID_VERDICTS.includes(v.verdict));
+  const cited = new Map((findings ?? []).map((f) => [f.id, new Set((Array.isArray(f.evidence) ? f.evidence : []).map((e) => e?.ref))]));
+  const beside = (v) => v.evidenceRef !== void 0 && cited.get(v.claimId)?.has(v.evidenceRef) === false;
+  const clean2 = valid.filter((v) => !((v.verdict === "supported" || v.verdict === "partial") && beside(v)));
   const byFinding = /* @__PURE__ */ new Map();
   for (const v of clean2) {
     const arr = byFinding.get(v.claimId) ?? [];
@@ -31569,7 +31572,7 @@ function reduceVerdicts(verdicts, findings) {
     unsupported,
     failures,
     unadjudicated,
-    verdicts: clean2
+    verdicts: valid
   };
 }
 function loadVerdicts(runDir, spec) {
