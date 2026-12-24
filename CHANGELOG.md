@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here, generated automatically from the [Conventional Commits](https://www.conventionalcommits.org/) by [semantic-release](https://github.com/semantic-release/semantic-release).
 
+## [1.33.32](https://github.com/maxgfr/ultraeval/compare/v1.33.31...v1.33.32) (2026-12-24)
+
+### Bug Fixes
+
+* **backlog:** keep the closed tasks when the backlog is built again ([2cba4fc](https://github.com/maxgfr/ultraeval/commit/2cba4fc260f5436716707d7c1dfb4a48483dfcf4))
+* **mcp:** refuse "Origin: null" unless it is allowed ([bd06026](https://github.com/maxgfr/ultraeval/commit/bd06026f37c47a40d1ffc7dbb2299f610ac401fd))
+
 ## [1.33.31](https://github.com/maxgfr/ultraeval/compare/v1.33.30...v1.33.31) (2026-12-24)
 
 ### Bug Fixes
