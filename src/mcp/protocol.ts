@@ -176,11 +176,12 @@ const LOOPBACK_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 //
 // An absent Origin is allowed: non-browser clients (Claude Code, Cursor, curl)
 // don't send one, and a browser always does, so absence is not something an
-// attacker can use.
+// attacker can use. "null" is not absence: a sandboxed frame of any page sends
+// it, so it is refused unless the operator allowed it by name.
 export function isOriginAllowed(origin: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined) return true;
   const o = origin.trim();
-  if (o === "" || o === "null") return true;
+  if (o === "") return true;
   if (LOOPBACK_ORIGIN.test(o)) return true;
   return allowed.some((a) => a === "*" || a.toLowerCase() === o.toLowerCase());
 }

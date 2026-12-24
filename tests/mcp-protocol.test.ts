@@ -126,10 +126,15 @@ describe("isOriginAllowed", () => {
     }
   });
 
-  it("allows an absent or opaque origin (non-browser clients send none)", () => {
+  it("allows an absent origin (non-browser clients send none)", () => {
     expect(isOriginAllowed(undefined)).toBe(true);
-    expect(isOriginAllowed("null")).toBe(true);
     expect(isOriginAllowed("")).toBe(true);
+  });
+
+  it("rejects the opaque origin of a sandboxed page unless it is allowed by name", () => {
+    expect(isOriginAllowed("null")).toBe(false);
+    expect(isOriginAllowed("null", ["https://app.example.com"])).toBe(false);
+    expect(isOriginAllowed("null", ["null"])).toBe(true);
   });
 
   it("rejects a remote origin — the DNS-rebinding case", () => {
