@@ -71,6 +71,15 @@ function judgments(f: ReturnType<typeof observed>) {
   return { packet, rows, path };
 }
 describe("paired skill utility benchmark", () => {
+  it("an import refused for its size can be tried again with shorter outputs", () => {
+    const f = observed();
+    const long = f.rows.slice(0, 3).map((r) => join(f.run, r.output));
+    for (const p of long) writeFileSync(p, "x".repeat(1024 * 1024));
+    expect(() => ingestBenchmarkResults(f.run, f.results)).toThrow(/exceeds/);
+    for (const p of long) writeFileSync(p, "x = 1");
+    expect(ingestBenchmarkResults(f.run, f.results).samples).toHaveLength(4);
+  });
+
   it("snapshots binary skill resources and detects their mutation", () => {
     const f = setup({ inputs: ["grammar.wasm"] });
     writeFileSync(join(f.dir, "grammar.wasm"), Buffer.from([0, 97, 115, 109, 255]));

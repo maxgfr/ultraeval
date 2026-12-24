@@ -32396,11 +32396,12 @@ function parseSpec(value, base) {
   };
 }
 var protocolHash = (spec, files, samples) => digest(JSON.stringify({ spec, files, samples }));
-var writeJson2 = (path, data) => {
+var artifactText = (data) => {
   const encoded = JSON.stringify(data, null, 2) + "\n";
   if (Buffer.byteLength(encoded) > MAX_BYTES) throw new Error(`Artifact exceeds ${MAX_BYTES} bytes; split the experiment into smaller runs`);
-  writeFileSync7(path, encoded, { flag: "wx" });
+  return encoded;
 };
+var writeJson2 = (path, data) => writeFileSync7(path, artifactText(data), { flag: "wx" });
 function prepareBenchmark(specPath, out2) {
   const spec = parseSpec(json(specPath), dirname11(resolve15(specPath)));
   read(spec.skillFile);
@@ -32517,14 +32518,27 @@ function blindPacket(run2, plan, rows, sourceSha256) {
 function ingestBenchmarkResults(run2, resultsPath) {
   const plan = loadPlan(run2), raw = read(resultsPath), rows = observations(run2, plan, JSON.parse(raw));
   const packet = blindPacket(run2, plan, rows, digest(raw));
-  writeFileSync7(join42(run2, "IMPORTED-RESULTS.json"), raw, { flag: "wx" });
-  writeJson2(join42(run2, "OBSERVATIONS.json"), { protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows });
-  writeJson2(join42(run2, "BLIND.json"), packet);
-  writeJson2(join42(run2, "JUDGMENTS.todo.json"), {
-    rows: packet.samples.flatMap(
-      (s) => s.criteria.map((c2) => ({ sampleId: s.id, criterionId: c2.id, outputSha256: s.outputSha256, reviewSha256: packet.reviewSha256, status: null, note: "" }))
-    )
-  });
+  const artifacts = [
+    ["IMPORTED-RESULTS.json", raw],
+    ["OBSERVATIONS.json", artifactText({ protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows })],
+    ["BLIND.json", artifactText(packet)],
+    [
+      "JUDGMENTS.todo.json",
+      artifactText({
+        rows: packet.samples.flatMap(
+          (s) => s.criteria.map((c2) => ({
+            sampleId: s.id,
+            criterionId: c2.id,
+            outputSha256: s.outputSha256,
+            reviewSha256: packet.reviewSha256,
+            status: null,
+            note: ""
+          }))
+        )
+      })
+    ]
+  ];
+  for (const [name2, content] of artifacts) writeFileSync7(join42(run2, name2), content, { flag: "wx" });
   return packet;
 }
 function judgeBenchmark(run2, judgmentsPath) {

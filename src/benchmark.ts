@@ -106,11 +106,12 @@ function parseSpec(value: unknown, base: string): Spec {
   };
 }
 const protocolHash = (spec: Spec, files: Snapshot[], samples: Sample[]) => digest(JSON.stringify({ spec, files, samples }));
-const writeJson = (path: string, data: unknown) => {
+const artifactText = (data: unknown): string => {
   const encoded = JSON.stringify(data, null, 2) + "\n";
   if (Buffer.byteLength(encoded) > MAX_BYTES) throw new Error(`Artifact exceeds ${MAX_BYTES} bytes; split the experiment into smaller runs`);
-  writeFileSync(path, encoded, { flag: "wx" });
+  return encoded;
 };
+const writeJson = (path: string, data: unknown) => writeFileSync(path, artifactText(data), { flag: "wx" });
 
 /** Prepare a protocol only. No subprocess, LLM, network call or personal skill change. */
 export function prepareBenchmark(specPath: string, out: string): BenchmarkPlan {
@@ -242,14 +243,29 @@ export function ingestBenchmarkResults(run: string, resultsPath: string): BlindP
     raw = read(resultsPath),
     rows = observations(run, plan, JSON.parse(raw));
   const packet = blindPacket(run, plan, rows, digest(raw));
-  writeFileSync(join(run, "IMPORTED-RESULTS.json"), raw, { flag: "wx" });
-  writeJson(join(run, "OBSERVATIONS.json"), { protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows });
-  writeJson(join(run, "BLIND.json"), packet);
-  writeJson(join(run, "JUDGMENTS.todo.json"), {
-    rows: packet.samples.flatMap((s) =>
-      s.criteria.map((c) => ({ sampleId: s.id, criterionId: c.id, outputSha256: s.outputSha256, reviewSha256: packet.reviewSha256, status: null, note: "" })),
-    ),
-  });
+  // Every artifact is built before the first is written: they are never replaced, so
+  // an import refused half way could not be tried again.
+  const artifacts: [string, string][] = [
+    ["IMPORTED-RESULTS.json", raw],
+    ["OBSERVATIONS.json", artifactText({ protocolSha256: plan.protocolSha256, sourceSha256: digest(raw), rows })],
+    ["BLIND.json", artifactText(packet)],
+    [
+      "JUDGMENTS.todo.json",
+      artifactText({
+        rows: packet.samples.flatMap((s) =>
+          s.criteria.map((c) => ({
+            sampleId: s.id,
+            criterionId: c.id,
+            outputSha256: s.outputSha256,
+            reviewSha256: packet.reviewSha256,
+            status: null,
+            note: "",
+          })),
+        ),
+      }),
+    ],
+  ];
+  for (const [name, content] of artifacts) writeFileSync(join(run, name), content, { flag: "wx" });
   return packet;
 }
 
